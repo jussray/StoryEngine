@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 
 import db from './config/db.js';
 import { createRouter } from './lib/miniRouter.js';
-import { requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
+import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
 import { enforcePageAccess } from './lib/pageGuard.js';
 import { resolvePublicPath } from './lib/staticPath.js';
 import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
@@ -75,6 +75,9 @@ const DOCUMENT_CSP = [
   "frame-ancestors 'none'",
   "form-action 'self'"
 ].join('; ');
+
+// Configure durable auth before accepting any session-bearing request.
+configureSessionStore(db);
 
 const router = createRouter({ maxBodyBytes: API_MAX_BODY_BYTES });
 router.use('/api', requestContext);
