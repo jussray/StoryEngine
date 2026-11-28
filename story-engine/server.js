@@ -9,9 +9,10 @@ import { dirname } from 'node:path';
 
 import db from './config/db.js';
 import { createRouter } from './lib/miniRouter.js';
-import { requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
+import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
 import { enforcePageAccess } from './lib/pageGuard.js';
 import { resolvePublicPath } from './lib/staticPath.js';
+import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
 import { startOODALoop } from './lib/oodaProcessor.js';
 import { startRuntimeScheduler } from './lib/runtimeDispatcher.js';
 import { llmRoutingSnapshot } from './lib/llmClient.js';
@@ -55,6 +56,7 @@ import artifactRoutes from './routes/artifacts.js';
 import revenueRoutes from './routes/revenue.js';
 import syncAvenueRoutes from './routes/syncAvenue.js';
 import videoEngineRoutes from './routes/videoEngine.js';
+import imageEngineRoutes from './routes/imageEngine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -74,13 +76,8 @@ const DOCUMENT_CSP = [
   "form-action 'self'"
 ].join('; ');
 
-const MIME = {
-  '.html': 'text/html',
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.ico': 'image/x-icon'
-};
+// Configure durable auth before accepting any session-bearing request.
+configureSessionStore(db);
 
 const router = createRouter({ maxBodyBytes: API_MAX_BODY_BYTES });
 router.use('/api', requestContext);
@@ -136,6 +133,7 @@ artifactRoutes(router, db);
 revenueRoutes(router, db);
 syncAvenueRoutes(router, db);
 videoEngineRoutes(router, db);
+imageEngineRoutes(router, db);
 
 const oodaClients = new Set();
 let latestIncidents = [];
@@ -189,7 +187,7 @@ function serveStatic(filePath, ext, res) {
     res.end(injected);
     return;
   }
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'text/plain' });
+  res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
   res.end(readFileSync(filePath));
 }
 
