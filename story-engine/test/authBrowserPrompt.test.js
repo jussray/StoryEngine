@@ -22,7 +22,8 @@ function browserHarness() {
       return { ok: true, status: 200, json: async () => ({ ok: true }) };
     }
   };
-  runInNewContext(source, { window });
+  const document = { querySelector: selector => selector === 'meta[name="storyengine-manual-auth"]' ? {} : null };
+  runInNewContext(source, { window, document });
   return { window, calls, removed, get prompts() { return prompts; } };
 }
 
@@ -56,6 +57,6 @@ test('explicit sign-in exchanges a key for a cookie session and resumes API acce
 
 test('missing key is rejected without a server request', async () => {
   const browser = browserHarness();
-  await assert.rejects(browser.window.L99Auth.signInWithKey('   '), /Access key required/i);
+  await assert.rejects(browser.window.L99Auth.signInWithKey('   '), /access key/i);
   assert.equal(browser.calls.length, 0);
 });

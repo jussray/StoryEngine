@@ -25,8 +25,8 @@
     return response.json().catch(() => null);
   }
 
-  // A GitHub Actions secret is never an anonymous visitor credential.
-  // Only a deliberate sign-in may exchange an access key for an HttpOnly cookie.
+  // A public visitor never receives a native credential prompt.
+  // Only the intentional in-page sign-in flow may exchange an access key.
   async function establishSession() {
     const existing = await currentSession();
     if (existing?.authenticated) {
@@ -38,9 +38,12 @@
     throw error;
   }
 
-  async function signInWithKey(value) {
-    const key = String(value || '').trim();
-    if (!key) throw new Error('Access key required.');
+  // Public account entry uses an explicit, styled sign-in form rather than
+  // a browser prompt. The key is exchanged for an HttpOnly SameSite cookie
+  // and is never saved in browser storage.
+  async function signInWithAccessKey(entered) {
+    const key = String(entered || '').trim();
+    if (!key) throw new Error('Enter your access key.');
     try {
       const response = await originalFetch('/api/auth/session', {
         method: 'POST',
@@ -49,13 +52,10 @@
         body: '{}'
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload.authenticated) {
-        throw new Error(payload.error || `Authentication failed (${response.status}).`);
-      }
+      if (!response.ok || !payload.authenticated) throw new Error('Sign-in failed. Check your access key.');
       sessionPromise = Promise.resolve(payload);
       return payload;
     } finally {
-      // Never persist the bootstrap key; the server owns the session cookie.
       purgeLegacyBootstrapKey();
     }
   }
@@ -72,7 +72,8 @@
 
   window.L99Auth = {
     ensureSession,
-    signInWithKey,
+    signInWithAccessKey,
+    signInWithKey: signInWithAccessKey,
     currentSession,
     async logout() {
       await originalFetch('/api/auth/logout', {
@@ -99,4 +100,7 @@
     });
   };
 
+  if (!document.querySelector('meta[name="storyengine-manual-auth"]')) {
+    void ensureSession().catch(() => {});
+  }
 })();

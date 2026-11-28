@@ -26,7 +26,7 @@ StoryEngine is no longer an unauthenticated single-user local prototype.
 - Browser sessions use an opaque `HttpOnly`, `SameSite=Strict` `l99_session` cookie.
 - Tenant/workspace access is enforced server-side through `securityContext.js` and workspace memberships.
 - Global mission-control operations are administrator-only; creator runtime processing is workspace-scoped.
-- Current server sessions are process-memory sessions. A public account-signup/recovery layer is still a separate launch gate and must not be inferred from the existing bootstrap/session mechanism.
+- Production server sessions use the mounted SQLite database (`L99_DB_PATH`) with SHA-256 hashes of opaque cookie tokens, expiration and explicit revocation; unit-only contexts without a configured store retain process-memory fallback. Previously issued in-memory sessions cannot be recovered after this migration. A public account-signup/recovery layer is still a separate launch gate and must not be inferred from the bootstrap/session mechanism.
 
 ## Persistence authority
 
