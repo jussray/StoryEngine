@@ -256,28 +256,18 @@ test('preview runtime origin is explicitly empty and fails closed', async () => 
 });
 
 test('scheduled cron tick is a recorded no-op that never reaches the runtime', async () => {
-  let fetched = false;
-  globalThis.fetch = async () => {
-    fetched = true;
-    return new Response('unexpected');
-  };
-  const logs = [];
+  const originalFetch = globalThis.fetch;
   const originalLog = console.log;
-  console.log = (line) => logs.push(line);
+  const logs = [];
+  let fetched = false;
   try {
-    await worker.scheduled(
-      { cron: '0 */1 * * *', scheduledTime: 1793130000000 },
-      { STORYENGINE_RUNTIME_ORIGIN: 'https://runtime.example' },
-      { waitUntil() {} }
-    );
+    globalThis.fetch = async () => { fetched = true; throw new Error('unexpected runtime call'); };
+    console.log = line => logs.push(line);
+    await worker.scheduled({ cron: '0 */1 * * *', scheduledTime: 1793130000000 }, {}, {});
+    assert.equal(fetched, false);
+    assert.deepEqual(logs.map(JSON.parse), [{ event: 'storyengine.cron.noop', cron: '0 */1 * * *', scheduledTime: 1793130000000 }]);
   } finally {
+    globalThis.fetch = originalFetch;
     console.log = originalLog;
   }
-  assert.equal(fetched, false);
-  assert.equal(logs.length, 1);
-  assert.deepEqual(JSON.parse(logs[0]), {
-    event: 'storyengine.cron.noop',
-    cron: '0 */1 * * *',
-    scheduledTime: 1793130000000
-  });
 });

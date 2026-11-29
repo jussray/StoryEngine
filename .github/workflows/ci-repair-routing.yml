@@ -1,0 +1,77 @@
+name: StoryEngine exact-head CI repair routing
+
+on:
+  workflow_run:
+    workflows: [L99 Story Engine CI, StoryEngine Production Proof]
+    types: [completed]
+  pull_request:
+    paths:
+      - .github/workflows/ci-repair-routing.yml
+      - scripts/ci-repair-routing.mjs
+      - test/ci-repair-routing.test.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  policy-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node --test test/ci-repair-routing.test.mjs
+
+  route:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.repository == 'jussray/StoryEngine' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Route from job metadata only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_RUN: ${{ github.event.workflow_run.id }}
+          FAILED_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$FAILED_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$FAILED_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          repo="repos/$GITHUB_REPOSITORY"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          echo "Failed run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$FAILED_RUN" >> "$GITHUB_STEP_SUMMARY"
+          if ! gh api "$repo/actions/runs/$FAILED_RUN" > "$tmp/run" ||
+             ! gh api "$repo/actions/runs/$FAILED_RUN/attempts/$FAILED_ATTEMPT/jobs?per_page=100" > "$tmp/jobs"; then
+            echo 'UNKNOWN: exact run/job metadata unavailable. No repair or provider action was attempted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          main="$(gh api "$repo/branches/main" --jq '.commit.sha')"
+          node scripts/ci-repair-routing.mjs "$tmp/run" "$tmp/jobs" "$main" > "$tmp/receipt"
+          {
+            echo '### Exact-head repair routing'
+            jq -r '"- Classification: " + .classification, "- Owner: " + .owner, "- Next: " + .next' "$tmp/receipt"
+            echo '- No rerun, source/provider write, or proof of runtime/payment occurred.'
+          } >> "$GITHUB_STEP_SUMMARY"
