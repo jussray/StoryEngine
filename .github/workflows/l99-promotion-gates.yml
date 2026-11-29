@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths:
+      - 'AGENTS.md'
+      - 'AGENTS_FOUNDER_INTELLIGENCE.md'
+      - 'GLOBAL_AI.md'
       - 'runtime/**'
       - 'policies/**'
       - 'schemas/**'
@@ -26,6 +29,9 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'AGENTS.md'
+      - 'AGENTS_FOUNDER_INTELLIGENCE.md'
+      - 'GLOBAL_AI.md'
       - 'runtime/**'
       - 'policies/**'
       - 'schemas/**'
@@ -143,3 +149,68 @@ jobs:
       - name: Run security context tests
         working-directory: story-engine
         run: node --test test/securityContext.test.js
+
+  founder-truth:
+    name: Exact-head Founder Truth
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EXPECTED_HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify immutable head
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD_SHA"
+      - name: Run canonical Founder Truth gate
+        run: GITHUB_SHA="$EXPECTED_HEAD_SHA" python runtime/founder_truth_gate.py
+      - name: Validate and minimize exact-head receipt
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          head = os.environ["EXPECTED_HEAD_SHA"]
+          assert re.fullmatch(r"[0-9a-f]{40}", head)
+          raw = json.loads((Path("artifacts/founder-truth") / (head + ".json")).read_text())
+          assert raw["repository"] == "jussray/StoryEngine"
+          assert raw["head_sha"] == head
+          assert raw["executor"] == "github-actions"
+          assert raw["schema_version"] == "1.0"
+          required = {"capability-adversarial", "capability-contract", "control-room-federation", "runtime-promotion", "header-auth"}
+          checks = raw["checks"]
+          assert len(checks) == len(required)
+          assert {check["name"] for check in checks} == required
+          safe_checks = []
+          for check in checks:
+              assert type(check["return_code"]) is int
+              assert check["status"] == ("passed" if check["return_code"] == 0 else "failed")
+              safe_checks.append({key: check[key] for key in ("name", "status", "return_code")})
+          overall = "passed" if all(check["status"] == "passed" for check in safe_checks) else "failed"
+          assert raw["overall"] == overall
+          receipt = {"schema_version": "1.0", "repository": "jussray/StoryEngine", "head_sha": head, "executor": "github-actions", "overall": overall, "checks": safe_checks, "truth_boundary": "Sanitized summary of canonical exact-head gate; not deployment or approval evidence."}
+          out = Path("artifacts/founder-truth-receipt") / (head + ".json")
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_text(json.dumps(receipt, indent=2) + "\n")
+          print(json.dumps(receipt))
+          if overall != "passed":
+              raise SystemExit(1)
+          PY
+      - name: Upload minimized Founder Truth receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: founder-truth-receipt-${{ env.EXPECTED_HEAD_SHA }}
+          path: artifacts/founder-truth-receipt/${{ env.EXPECTED_HEAD_SHA }}.json
+          if-no-files-found: error
+          retention-days: 7
