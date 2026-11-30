@@ -84,8 +84,7 @@ test('production origin mismatch diagnostics do not disclose independently suppl
   const independentlySupplied = 'https://private.example.test';
   const decision = evaluateProductionOriginAuthority({ productionOrigin: configured }, independentlySupplied);
   assert.equal(decision.authority, 'REJECTED');
-  const diagnostic = decision.reasons.join('; ');
-  assert.match(diagnostic, /production origin mismatch/);
-  assert.ok(diagnostic.includes(configured));
-  assert.ok(!diagnostic.includes(independentlySupplied));
+  assert.deepEqual(decision.reasons, [
+    'production origin mismatch: source=https://story.example.test environment=[redacted]'
+  ]);
 });
