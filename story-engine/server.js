@@ -7,12 +7,13 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 
-import db, { dbPath } from './config/db.js';
+import db from './config/db.js';
 import { createRouter } from './lib/miniRouter.js';
-import { requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
+import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
 import { enforcePageAccess } from './lib/pageGuard.js';
-import { filterOodaRecordsForIdentity } from './lib/oodaProcessor.js';
-import { startOodaWorkerLoop } from './lib/oodaWorkerLoop.js';
+import { resolvePublicPath } from './lib/staticPath.js';
+import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
+import { filterOodaRecordsForIdentity, startOODALoop } from './lib/oodaProcessor.js';
 import { startRuntimeScheduler } from './lib/runtimeDispatcher.js';
 import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
@@ -26,7 +27,7 @@ import chapterMaintenanceRoutes from './routes/chapterMaintenance.js';
 import movieRoutes from './routes/movie.js';
 import eventsRoutes from './routes/events.js';
 import lindymodeRoutes from './routes/lindymode.js';
-import oodaRoutes from './routes/ooda.js';
+import oodaRoutes, { requireOodaIncidentStreamAdmin } from './routes/ooda.js';
 import decisionRoutes from './routes/decision.js';
 import learningRoutes from './routes/learning.js';
 import recoveryRoutes from './routes/recovery.js';
@@ -52,24 +53,49 @@ import ipStudioRoutes from './routes/ipStudio.js';
 import campaignStudioRoutes from './routes/campaignStudio.js';
 import bootstrapEngineRoutes from './routes/bootstrapEngine.js';
 import ipSeedRoutes from './routes/ipSeed.js';
+import artifactRoutes from './routes/artifacts.js';
+import revenueRoutes from './routes/revenue.js';
+import syncAvenueRoutes from './routes/syncAvenue.js';
+import videoEngineRoutes from './routes/videoEngine.js';
+import imageEngineRoutes from './routes/imageEngine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 const API_MAX_BODY_BYTES = Number(process.env.API_MAX_BODY_BYTES || 2 * 1024 * 1024);
 const RUNTIME_IDENTITY = runtimeIdentitySnapshot();
+const EXTERNAL_AUTHORITY_PATHS = new Set(['/api/revenue/stripe/webhook']);
+const DOCUMENT_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'"
+].join('; ');
 
-const MIME = {
-  '.html': 'text/html',
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.ico': 'image/x-icon'
-};
+// Configure durable auth before accepting any session-bearing request.
+configureSessionStore(db);
 
 const router = createRouter({ maxBodyBytes: API_MAX_BODY_BYTES });
 router.use('/api', requestContext);
-router.use('/api', requireAuth);
-router.use('/api', enforceWorkspaceAccess);
+router.use('/api', (req, res, next) => {
+  req.db = db;
+  next();
+});
+router.use('/api', (req, res, next) => {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname)) return next();
+  return requireAuth(req, res, next);
+});
+router.use('/api', (req, res, next) => {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname)) return next();
+  return enforceWorkspaceAccess(req, res, next);
+});
 router.use('/api/control-room', enforceOperatorApiBoundary);
 authSessionRoutes(router, db);
 storyRoutes(router, db);
@@ -105,6 +131,11 @@ ipStudioRoutes(router, db);
 campaignStudioRoutes(router, db);
 bootstrapEngineRoutes(router, db);
 ipSeedRoutes(router, db);
+artifactRoutes(router, db);
+revenueRoutes(router, db);
+syncAvenueRoutes(router, db);
+videoEngineRoutes(router, db);
+imageEngineRoutes(router, db);
 
 const oodaClients = new Map();
 let latestIncidents = [];
@@ -157,7 +188,10 @@ function serveStatic(filePath, ext, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (ext === '.html') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', DOCUMENT_CSP);
     const html = readFileSync(filePath, 'utf8');
     const injected = html.includes('/l99_auth.js')
       ? html
@@ -166,7 +200,7 @@ function serveStatic(filePath, ext, res) {
     res.end(injected);
     return;
   }
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'text/plain' });
+  res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
   res.end(readFileSync(filePath));
 }
 
@@ -206,7 +240,7 @@ const server = createServer((req, res) => {
   }
 
   if (url.pathname === '/api/ooda/incidents') {
-    requestContext(req, res, () => requireAuth(req, res, () => openOodaStream(req, res)));
+    requestContext(req, res, () => requireAuth(req, res, () => requireOodaIncidentStreamAdmin(req, res, () => openOodaStream(req, res))));
     return;
   }
 
@@ -216,18 +250,20 @@ const server = createServer((req, res) => {
   }
 
   let urlPath = req.url.split('?')[0];
-  // Root redirects to the creator entry point.
   if (urlPath === '/') urlPath = '/front_door.html';
 
-  const filePath = join(__dirname, 'public', urlPath);
+  const filePath = resolvePublicPath(join(__dirname, 'public'), urlPath);
+  if (!filePath) {
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
   const ext = extname(filePath);
 
-  // Gate HTML and JavaScript clients through the creator/operator session boundary.
   if (ext === '.html' || ext === '.js') {
     enforcePageAccess(urlPath, req, res, () => {
-      if (existsSync(filePath)) {
-        serveStatic(filePath, ext, res);
-      } else {
+      if (existsSync(filePath)) serveStatic(filePath, ext, res);
+      else {
         res.writeHead(404);
         res.end('Not found');
       }
@@ -235,10 +271,8 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // Non-gated static assets (css, ico, etc).
-  if (existsSync(filePath)) {
-    serveStatic(filePath, ext, res);
-  } else {
+  if (existsSync(filePath)) serveStatic(filePath, ext, res);
+  else {
     res.writeHead(404);
     res.end('Not found');
   }
@@ -248,15 +282,10 @@ server.requestTimeout = Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 120_000);
 server.headersTimeout = Number(process.env.HTTP_HEADERS_TIMEOUT_MS || 15_000);
 server.keepAliveTimeout = Number(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || 5_000);
 
-startOodaWorkerLoop(
-  dbPath,
-  Number(process.env.OODA_INTERVAL_MS || 30_000),
-  incidents => {
-    console.log(`[OODA] Active incidents: ${incidents.length}`);
-    broadcastIncidents(incidents);
-  },
-  error => console.error('[OODA] Periodic worker failed:', error)
-);
+startOODALoop(db, 30_000, incidents => {
+  console.log(`[OODA] Active incidents: ${incidents.length}`);
+  broadcastIncidents(incidents);
+});
 
 startRuntimeScheduler(db, {
   scanIntervalMs: Number(process.env.RUNTIME_SCAN_INTERVAL_MS || 300000),
@@ -278,4 +307,7 @@ server.listen(PORT, () => {
   console.log('OODA SSE: GET /api/ooda/incidents for authenticated live incidents.');
   console.log('Founder Economics: GET /api/bootstrap-engine/overview');
   console.log('IP Seed Memory Graph: GET /api/ip-seeds/overview');
+  console.log('Artifacts: GET /api/workspaces/:workspace_id/artifacts');
+  console.log('Video Engine: GET /api/video-engine/options');
+  console.log('Business metrics: GET /api/performance/business/:workspace_id');
 });

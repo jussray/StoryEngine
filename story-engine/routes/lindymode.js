@@ -76,8 +76,9 @@ export default function lindymodeRoutes(router, db) {
   // Internal implementation surface. Mode-named endpoints are not user/browser
   // control surfaces and require a scoped administrator service identity.
   router.get('/api/lindymode/state/:workspace_id', (req, res) => {
-    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
-    const state = Lindy.getState(db, req.params.workspace_id);
+    const { workspace_id } = req.params;
+    if (!requireWorkspaceAccess(req, res, workspace_id)) return;
+    const state = Lindy.getState(db, workspace_id);
     json(res, state ? 200 : 404, state || { error: 'Lindymode state not found' });
   });
 
@@ -85,7 +86,14 @@ export default function lindymodeRoutes(router, db) {
     if (!requireInternalController(req, res)) return;
     const { workspace_id } = req.params;
     if (!requireWorkspaceAccess(req, res, workspace_id)) return;
-    json(res, 200, saveContinuityState(db, workspace_id, req.body || {}));
+    const state = Lindy.upsertState(db, workspace_id, req.body || {});
+    log(db, {
+      workspace_id,
+      mode: 'lindymode',
+      event_type: 'lindymode.summary_refresh_triggered',
+      payload: { state_version: state.version, arc_stage: state.arc_stage, pov: state.pov }
+    });
+    json(res, 200, state);
   });
 
   router.post('/api/lindymode/analyze/:chapter_id', (req, res) => {
@@ -97,10 +105,11 @@ export default function lindymodeRoutes(router, db) {
   });
 
   router.get('/api/lindymode/incidents/:workspace_id', (req, res) => {
-    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
+    const { workspace_id } = req.params;
+    if (!requireWorkspaceAccess(req, res, workspace_id)) return;
     const status = req.query.status || null;
     const limit = Math.min(Number(req.query.limit) || 100, 500);
-    json(res, 200, Lindy.listIncidents(db, req.params.workspace_id, status, limit));
+    json(res, 200, Lindy.listIncidents(db, workspace_id, status, limit));
   });
 
   router.post('/api/lindymode/recover/:incident_id', (req, res) => {

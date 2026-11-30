@@ -1,6 +1,6 @@
 // lib/securityContext.js
 
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { json } from './miniRouter.js';
 
 const ROLE_ORDER = Object.freeze({ viewer: 10, creator: 20, editor: 30, reviewer: 40, release_manager: 50, administrator: 60 });
@@ -21,6 +21,36 @@ const ADMIN_CONTROL_ROOM_ENDPOINTS = new Set([
 let registryCache = null;
 let registryCacheSource = null;
 const sessions = new Map();
+let sessionDb = null;
+
+function sessionTokenHash(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+// Persist session authority on the existing mounted SQLite database.
+// Only the digest of the opaque cookie is stored, never the bearer token.
+export function configureSessionStore(db) {
+  if (!db || typeof db.prepare !== 'function' || typeof db.exec !== 'function') {
+    throw new TypeError('Session store requires a SQLite connection.');
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token_hash TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL UNIQUE,
+      actor_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      workspace_ids_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at
+      ON auth_sessions(expires_at);
+  `);
+  sessionDb = db;
+  sessions.clear();
+}
+
 
 function safeEqual(left, right) {
   const a = Buffer.from(String(left || ''));
@@ -110,11 +140,19 @@ function sessionTtlMs() {
 }
 
 function resolveSessionIdentity(token) {
-  if (!token) return null;
-  const session = sessions.get(token);
+  if (!token || (!sessionDb && process.env.NODE_ENV === 'production')) return null;
+  const tokenHash = sessionDb ? sessionTokenHash(token) : null;
+  const session = sessionDb
+    ? sessionDb.prepare('SELECT * FROM auth_sessions WHERE token_hash = ?').get(tokenHash)
+    : sessions.get(token);
   if (!session) return null;
   if (session.expires_at <= Date.now()) {
-    sessions.delete(token);
+    if (sessionDb) sessionDb.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+    else sessions.delete(token);
+    return null;
+  }
+  const workspaceIds = sessionDb ? JSON.parse(session.workspace_ids_json) : session.workspace_ids;
+  if (!Array.isArray(workspaceIds) || !workspaceIds.every(id => typeof id === 'string') || !ROLE_ORDER[session.role]) {
     return null;
   }
   return {
@@ -122,7 +160,7 @@ function resolveSessionIdentity(token) {
     actor_id: session.actor_id,
     tenant_id: session.tenant_id,
     role: session.role,
-    workspace_ids: [...session.workspace_ids],
+    workspace_ids: [...workspaceIds],
     session_id: session.session_id,
     expires_at: session.expires_at
   };
@@ -142,23 +180,38 @@ export function issueSession(identity) {
   if (!identity?.actor_id || !identity?.tenant_id || !ROLE_ORDER[identity?.role]) {
     throw new Error('Cannot issue a session without a valid authenticated identity.');
   }
+  if (!sessionDb && process.env.NODE_ENV === 'production') {
+    throw new Error('Production session persistence is not configured.');
+  }
   const token = randomBytes(32).toString('base64url');
   const ttlMs = sessionTtlMs();
+  const now = Date.now();
   const record = {
     session_id: `session_${randomUUID()}`,
     actor_id: String(identity.actor_id),
     tenant_id: String(identity.tenant_id),
     role: String(identity.role),
     workspace_ids: Array.isArray(identity.workspace_ids) ? identity.workspace_ids.map(String) : [],
-    created_at: Date.now(),
-    expires_at: Date.now() + ttlMs
+    created_at: now,
+    expires_at: now + ttlMs
   };
-  sessions.set(token, record);
+  if (sessionDb) {
+    sessionDb.prepare(`
+      INSERT INTO auth_sessions (token_hash, session_id, actor_id, tenant_id, role, workspace_ids_json, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(sessionTokenHash(token), record.session_id, record.actor_id, record.tenant_id,
+      record.role, JSON.stringify(record.workspace_ids), record.created_at, record.expires_at);
+  } else {
+    sessions.set(token, record);
+  }
   return { token, ...record, max_age_seconds: Math.floor(ttlMs / 1000) };
 }
 
 export function revokeSession(token) {
-  if (!token) return false;
+  if (!token || (!sessionDb && process.env.NODE_ENV === 'production')) return false;
+  if (sessionDb) {
+    return sessionDb.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(sessionTokenHash(token)).changes > 0;
+  }
   return sessions.delete(token);
 }
 
@@ -210,18 +263,83 @@ export function requireRole(...allowedRoles) {
   };
 }
 
+// Global administration requires both the administrator role and an
+// explicit unrestricted workspace grant; named-workspace admin is insufficient.
+export function requireGlobalAdministrator(req, res, next) {
+  return requireRole('administrator')(req, res, () => {
+    if (!Array.isArray(req.auth?.workspace_ids) || !req.auth.workspace_ids.includes('*')) {
+      return json(res, 403, {
+        error: 'global_workspace_forbidden',
+        required_workspace_scope: '*',
+        request_id: req.request_id
+      });
+    }
+    return next();
+  });
+}
+
 export function enforceOperatorApiBoundary(req, res, next) {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   const key = `${String(req.method || 'GET').toUpperCase()} ${pathname}`;
   if (!ADMIN_CONTROL_ROOM_ENDPOINTS.has(key)) return next();
-  return requireRole('administrator')(req, res, next);
+  return requireGlobalAdministrator(req, res, next);
+}
+
+function workspaceMembershipAllows(req, workspaceId) {
+  if (!req.db || !req.auth?.tenant_id || !req.auth?.actor_id) return false;
+  try {
+    return Boolean(req.db.prepare(`
+      SELECT 1 AS allowed FROM workspace_memberships
+      WHERE workspace_id = ? AND tenant_id = ? AND actor_id = ?
+      LIMIT 1
+    `).get(workspaceId, req.auth.tenant_id, req.auth.actor_id));
+  } catch {
+    return false;
+  }
+}
+
+function workspaceTenant(req, workspaceId) {
+  if (!req.db) return null;
+  try {
+    const row = req.db.prepare('SELECT tenant_id FROM stories WHERE workspace_id = ?').get(workspaceId);
+    return row ? { exists: true, tenant_id: row.tenant_id || null } : null;
+  } catch {
+    return null;
+  }
 }
 
 export function assertWorkspaceAccess(req, workspaceId) {
   const normalized = String(workspaceId || '').trim();
   if (!normalized) return true;
-  const allowed = req.auth?.workspace_ids || [];
-  return allowed.includes('*') || allowed.includes(normalized);
+
+  const identity = req.auth || {};
+  const allowed = Array.isArray(identity.workspace_ids)
+    ? [...new Set(identity.workspace_ids.map(String).filter(Boolean))]
+    : [];
+  const wildcard = allowed.includes('*');
+  const explicitlyAllowed = allowed.includes(normalized);
+  const scopeConfigured = allowed.length > 0;
+  const owner = workspaceTenant(req, normalized);
+
+  if (owner?.exists && owner.tenant_id && owner.tenant_id !== identity.tenant_id) return false;
+
+  // Explicit non-wildcard workspace scope is a hard authority ceiling. A durable
+  // membership can validate access inside it, but cannot widen the credential.
+  if (scopeConfigured && !wildcard && !explicitlyAllowed) return false;
+
+  const member = workspaceMembershipAllows(req, normalized);
+  if (owner?.exists && !owner.tenant_id) return member;
+  if (member) return true;
+  if (owner?.exists) return (wildcard || explicitlyAllowed) && owner.tenant_id === identity.tenant_id;
+
+  // Pure helper/unit callers may not attach a database. Preserve explicit scope
+  // there; the real server always attaches req.db before workspace authorization.
+  if (!req.db && explicitlyAllowed) return true;
+
+  // Preserve the historical administrator wildcard behavior for not-yet-created
+  // workspace identifiers without letting a scoped credential escape its list.
+  if (wildcard) return identity.role === 'administrator';
+  return false;
 }
 
 export function requireWorkspaceAccess(req, res, workspaceId) {
@@ -252,8 +370,15 @@ export function authSnapshot(req) {
 
 export function securitySnapshot() {
   const now = Date.now();
-  for (const [token, session] of sessions) {
-    if (session.expires_at <= now) sessions.delete(token);
+  let activeSessionCount;
+  if (sessionDb) {
+    sessionDb.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(now);
+    activeSessionCount = Number(sessionDb.prepare('SELECT COUNT(*) AS total FROM auth_sessions').get().total);
+  } else {
+    for (const [token, session] of sessions) {
+      if (session.expires_at <= now) sessions.delete(token);
+    }
+    activeSessionCount = sessions.size;
   }
   return {
     scoped_key_count: keyRegistry().length,
@@ -262,8 +387,8 @@ export function securitySnapshot() {
     registry_loaded_at_runtime: true,
     cookie_credentials_enabled: true,
     cookie_name: SESSION_COOKIE_NAME,
-    active_session_count: sessions.size,
-    session_store: 'process_memory',
-    session_recovery_supported: false
+    active_session_count: activeSessionCount,
+    session_store: sessionDb ? 'sqlite' : 'process_memory',
+    session_recovery_supported: Boolean(sessionDb)
   };
 }
