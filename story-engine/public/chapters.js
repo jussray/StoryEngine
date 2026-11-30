@@ -110,20 +110,32 @@ async function loadWorkspace() {
 }
 
 async function loadHealth() {
+  const healthStatus = document.getElementById('healthStatus');
+  healthStatus.textContent = 'Loading…';
+  healthStatus.className = 'health-text-watch';
   try {
     const [stateResult, incidents] = await Promise.all([
-      fetch(`/api/lindymode/state/${encodeURIComponent(workspace_id)}`).then(async response => response.ok ? response.json() : null),
+      fetch(`/api/lindymode/state/${encodeURIComponent(workspace_id)}`).then(async response => {
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error(`State request failed: ${response.status}`);
+        return response.json();
+      }),
       api(`/api/lindymode/incidents/${encodeURIComponent(workspace_id)}?status=active&limit=100`)
     ]);
+    if (!Array.isArray(incidents)) throw new Error('Invalid incident response');
     document.getElementById('activeDrift').textContent = String(incidents.length);
-    document.getElementById('povStatus').textContent = stateResult?.pov ? stateResult.pov.replaceAll('_', ' ') : 'Not set';
-    document.getElementById('stateVersion').textContent = stateResult?.version ? `v${stateResult.version}` : '—';
-    const hasCritical = incidents.some(item => item.severity === 'sev3');
-    const healthStatus = document.getElementById('healthStatus');
-    healthStatus.textContent = hasCritical ? 'Critical' : incidents.length ? 'Needs review' : 'Healthy';
-    healthStatus.className = hasCritical ? 'health-text-critical' : incidents.length ? 'health-text-watch' : 'health-text-good';
+    document.getElementById('povStatus').textContent = typeof stateResult?.pov === 'string' ? stateResult.pov.replaceAll('_', ' ') : 'Not set';
+    const hasState = Number.isInteger(stateResult?.version) && stateResult.version > 0;
+    document.getElementById('stateVersion').textContent = hasState ? `v${stateResult.version}` : '—';
+    const hasCritical = incidents.some(item => item?.severity === 'sev3');
+    healthStatus.textContent = hasCritical ? 'Critical' : incidents.length ? 'Needs review' : hasState ? 'Healthy' : 'Unknown';
+    healthStatus.className = hasCritical ? 'health-text-critical' : incidents.length || !hasState ? 'health-text-watch' : 'health-text-good';
   } catch {
-    document.getElementById('healthStatus').textContent = 'Unavailable';
+    healthStatus.textContent = 'Unavailable';
+    healthStatus.className = 'health-text-watch';
+    document.getElementById('activeDrift').textContent = '—';
+    document.getElementById('povStatus').textContent = 'Not set';
+    document.getElementById('stateVersion').textContent = '—';
   }
 }
 

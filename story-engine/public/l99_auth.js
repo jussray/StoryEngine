@@ -8,11 +8,6 @@
     }
   }
 
-  function askBootstrapKey() {
-    const entered = window.prompt('Enter the L99 bootstrap key for this session:');
-    return String(entered || '').trim();
-  }
-
   // Older builds persisted the bootstrap credential in web storage. Purge that
   // state immediately. New credentials remain in memory only long enough to be
   // exchanged for the server-issued HttpOnly SameSite session cookie.
@@ -30,31 +25,17 @@
     return response.json().catch(() => null);
   }
 
+  // A public visitor never receives a native credential prompt.
+  // Only the intentional in-page sign-in flow may exchange an access key.
   async function establishSession() {
     const existing = await currentSession();
     if (existing?.authenticated) {
       purgeLegacyBootstrapKey();
       return existing;
     }
-
-    const key = askBootstrapKey();
-    if (!key) throw new Error('Authentication required.');
-
-    try {
-      const response = await originalFetch('/api/auth/session', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'x-api-key': key, 'Content-Type': 'application/json' },
-        body: '{}'
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || `Authentication failed (${response.status}).`);
-      return payload;
-    } finally {
-      // The lexical key reference becomes unreachable after this call returns;
-      // there is deliberately no localStorage/sessionStorage persistence path.
-      purgeLegacyBootstrapKey();
-    }
+    const error = new Error('Sign in to continue creating.');
+    error.code = 'AUTH_REQUIRED';
+    throw error;
   }
 
   // Public account entry uses an explicit, styled sign-in form rather than
@@ -92,6 +73,7 @@
   window.L99Auth = {
     ensureSession,
     signInWithAccessKey,
+    signInWithKey: signInWithAccessKey,
     currentSession,
     async logout() {
       await originalFetch('/api/auth/logout', {
