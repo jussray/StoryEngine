@@ -115,8 +115,8 @@ def jwt_role(token):
 
 
 def redact(s):
-    """Show only the leading format prefix and the length; never any trailing secret characters."""
-    return f"{s[:6]}… (len {len(s)})" if len(s) > 6 else f"… (len {len(s)})"
+    """Return a constant marker, never any value-derived characters."""
+    return "[redacted]"
 
 
 def fingerprint(rule, value):
@@ -135,7 +135,7 @@ def load_allow(path):
             fp, _, reason = line.partition("#")
             fp, reason = fp.strip(), reason.strip()
             if not re.fullmatch(r"fp:[0-9a-f]{16}", fp) or not reason:
-                die(f"invalid allowlist line (need 'fp:<16 hex>  # reason'): {line}")
+                die("invalid allowlist line (need fingerprint and reason); content withheld")
             allowed[fp] = reason
     return allowed
 
@@ -351,7 +351,7 @@ def self_test():
             except SystemExit as e:
                 if e.code != 2:
                     failures.append(f"usage error exited {e.code}, expected 2")
-        leaked = [f for f in result["findings"] if any(v in f["redacted"] for v in planted.values())]
+        leaked = [f for f in result["findings"] if f["redacted"] != "[redacted]"]
         failures += ["unredacted value in output"] if leaked else []
         # allowlist suppresses exactly the listed fingerprint
         target = next(f for f in result["findings"] if f["rule"] == "aws_access_key")
