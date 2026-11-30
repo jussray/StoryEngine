@@ -61,3 +61,22 @@ test('real creator sign-in mints an HttpOnly cookie, reveals creator flow and lo
   const session = await page.request.get('/api/auth/me', { failOnStatusCode: false });
   expect(session.status()).toBe(401);
 });
+
+
+test('mobile entrance and account sign-in are readable without public navigation cards', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/front_door.html');
+  await expect(page.locator('#guestPortal')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Enter StoryEngine/ })).toBeInViewport();
+  await expect(page.locator('.format-rail')).toHaveCount(0);
+
+  await page.getByRole('button', { name: /Enter StoryEngine/ }).click();
+  await expect(page.getByLabel('Account access key')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Sign in/ })).toBeInViewport();
+  await expect(page.locator('#creatorShell')).toBeHidden();
+
+  const horizontalOverflow = await page.evaluate(() =>
+    document.documentElement.scrollWidth > window.innerWidth + 2
+  );
+  expect(horizontalOverflow).toBe(false);
+});
