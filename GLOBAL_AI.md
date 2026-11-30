@@ -17,6 +17,17 @@ Repeated `redteam` tokens are intentional.
 
 Do not collapse the two redteam passes. The first attacks the premise. The second attacks the chosen mechanism.
 
+## Speed and accuracy execution standard
+
+Optimize time to verified outcome, not merely first-token latency. This standard applies to every agent and never relaxes existing proof or approval gates.
+
+- Batch independent reads and checks; serialize dependent writes. Inspect exact branch and head before mutation; read back ambiguous writes before retrying.
+- Retrieve only relevant context, reuse evidence only within its authorized scope and exact revision, and invalidate it when inputs or authority change.
+- Run focused regression checks first, then all applicable required gates. Never skip required checks for speed.
+- Distinguish authored, observed, user-reported, and verified results. Missing evidence is unknown, not healthy; stale, skipped, or failed checks are not passes.
+- Give the useful answer first, with concise receipts and explicit blockers. Do not repeat already established facts unless invalidated.
+- Benchmark against DeepSeek only with equivalent tasks, comparable tool access, model settings and workloads. Record time to first useful answer, time to verified completion, correctness, token usage where available, and failures. Compare median and p95 across repeated trials; do not claim superiority without measurements. Accuracy and safety are hard constraints.
+
 ## Mandatory founder truth loop
 
 Before any merge-readiness, release-readiness, capability, recovery, or completion claim, every agent must run or explicitly classify why it cannot run:
