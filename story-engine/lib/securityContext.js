@@ -25,6 +25,44 @@ const sessions = new Map();
 const canonAuthorityGrants = new WeakSet();
 const canonAuthorityGrantSessions = new WeakMap();
 const consumedCanonAuthorityGrants = new WeakSet();
+let sessionDb = null;
+
+function sessionTokenHash(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+// Persist session authority on the existing mounted SQLite database.
+// Only the digest of the opaque cookie is stored, never the bearer token.
+export function configureSessionStore(db) {
+  if (!db || typeof db.prepare !== 'function' || typeof db.exec !== 'function') {
+    throw new TypeError('Session store requires a SQLite connection.');
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token_hash TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL UNIQUE,
+      actor_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      workspace_ids_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at
+      ON auth_sessions(expires_at);
+  `);
+  const columns = new Set(db.prepare('PRAGMA table_info(auth_sessions)').all().map(row => row.name));
+  for (const [name, definition] of [
+    ['principal_type', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['credential_type', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['credential_fingerprint', 'TEXT']
+  ]) {
+    if (!columns.has(name)) db.exec(`ALTER TABLE auth_sessions ADD COLUMN ${name} ${definition}`);
+  }
+  sessionDb = db;
+  sessions.clear();
+}
+
 
 function safeEqual(left, right) {
   const a = Buffer.from(String(left || ''));
@@ -151,11 +189,24 @@ function scopedCredentialStillAuthorizes(session) {
 }
 
 function resolveSessionIdentity(token) {
-  if (!token) return null;
-  const session = sessions.get(token);
+  if (!token || (!sessionDb && process.env.NODE_ENV === 'production')) return null;
+  const tokenHash = sessionDb ? sessionTokenHash(token) : null;
+  const session = sessionDb
+    ? sessionDb.prepare('SELECT * FROM auth_sessions WHERE token_hash = ?').get(tokenHash)
+    : sessions.get(token);
   if (!session) return null;
-  if (session.expires_at <= Date.now() || !scopedCredentialStillAuthorizes(session)) {
-    sessions.delete(token);
+  let workspaceIds;
+  try {
+    workspaceIds = sessionDb ? JSON.parse(session.workspace_ids_json) : session.workspace_ids;
+  } catch { return null; }
+  if (!Array.isArray(workspaceIds) || !workspaceIds.every(id => typeof id === 'string') || !ROLE_ORDER[session.role]) {
+    return null;
+  }
+  const authority = { ...session, workspace_ids: workspaceIds,
+    principal_type: normalizePrincipalType(session.principal_type) };
+  if (session.expires_at <= Date.now() || !scopedCredentialStillAuthorizes(authority)) {
+    if (sessionDb) sessionDb.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+    else sessions.delete(token);
     return null;
   }
   return {
@@ -163,8 +214,8 @@ function resolveSessionIdentity(token) {
     actor_id: session.actor_id,
     tenant_id: session.tenant_id,
     role: session.role,
-    principal_type: session.principal_type,
-    workspace_ids: [...session.workspace_ids],
+    principal_type: normalizePrincipalType(session.principal_type),
+    workspace_ids: [...workspaceIds],
     session_id: session.session_id,
     expires_at: session.expires_at,
     credential_type: session.credential_type
@@ -185,8 +236,12 @@ export function issueSession(identity) {
   if (!identity?.actor_id || !identity?.tenant_id || !ROLE_ORDER[identity?.role]) {
     throw new Error('Cannot issue a session without a valid authenticated identity.');
   }
+  if (!sessionDb && process.env.NODE_ENV === 'production') {
+    throw new Error('Production session persistence is not configured.');
+  }
   const token = randomBytes(32).toString('base64url');
   const ttlMs = sessionTtlMs();
+  const now = Date.now();
   const record = {
     session_id: `session_${randomUUID()}`,
     actor_id: String(identity.actor_id),
@@ -196,15 +251,29 @@ export function issueSession(identity) {
     workspace_ids: Array.isArray(identity.workspace_ids) ? identity.workspace_ids.map(String) : [],
     credential_type: String(identity.type || 'unknown'),
     credential_fingerprint: identity.credential_fingerprint ? String(identity.credential_fingerprint) : null,
-    created_at: Date.now(),
-    expires_at: Date.now() + ttlMs
+    created_at: now,
+    expires_at: now + ttlMs
   };
-  sessions.set(token, record);
+  if (sessionDb) {
+    sessionDb.prepare(`
+      INSERT INTO auth_sessions (
+        token_hash, session_id, actor_id, tenant_id, role, principal_type, workspace_ids_json,
+        credential_type, credential_fingerprint, created_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(sessionTokenHash(token), record.session_id, record.actor_id, record.tenant_id,
+      record.role, record.principal_type, JSON.stringify(record.workspace_ids),
+      record.credential_type, record.credential_fingerprint, record.created_at, record.expires_at);
+  } else {
+    sessions.set(token, record);
+  }
   return { token, ...record, max_age_seconds: Math.floor(ttlMs / 1000) };
 }
 
 export function revokeSession(token) {
-  if (!token) return false;
+  if (!token || (!sessionDb && process.env.NODE_ENV === 'production')) return false;
+  if (sessionDb) {
+    return sessionDb.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(sessionTokenHash(token)).changes > 0;
+  }
   return sessions.delete(token);
 }
 
@@ -446,8 +515,15 @@ export function authSnapshot(req) {
 
 export function securitySnapshot() {
   const now = Date.now();
-  for (const [token, session] of sessions) {
-    if (session.expires_at <= now || !scopedCredentialStillAuthorizes(session)) sessions.delete(token);
+  let activeSessionCount;
+  if (sessionDb) {
+    sessionDb.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(now);
+    activeSessionCount = Number(sessionDb.prepare('SELECT COUNT(*) AS total FROM auth_sessions').get().total);
+  } else {
+    for (const [token, session] of sessions) {
+      if (session.expires_at <= now || !scopedCredentialStillAuthorizes(session)) sessions.delete(token);
+    }
+    activeSessionCount = sessions.size;
   }
   return {
     scoped_key_count: keyRegistry().length,
@@ -457,8 +533,8 @@ export function securitySnapshot() {
     principal_classification_required_for_human_authority: true,
     cookie_credentials_enabled: true,
     cookie_name: SESSION_COOKIE_NAME,
-    active_session_count: sessions.size,
-    session_store: 'process_memory',
-    session_recovery_supported: false
+    active_session_count: activeSessionCount,
+    session_store: sessionDb ? 'sqlite' : 'process_memory',
+    session_recovery_supported: Boolean(sessionDb)
   };
 }
