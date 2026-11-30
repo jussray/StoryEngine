@@ -98,7 +98,7 @@ export function evaluateProductionOriginAuthority(domainAuthority, authorizedOri
   else if (!authorized) reasons.push('production environment STORYENGINE_PRODUCTION_ORIGIN must be a canonical HTTPS origin');
 
   if (configured && authorized && configured !== authorized) {
-    reasons.push(`production origin mismatch: source=${configured} environment=${authorized}`);
+    reasons.push(`production origin mismatch: source=${configured} environment=[redacted]`);
   }
 
   return Object.freeze({
