@@ -12,7 +12,7 @@ export function listBeats(db, workspace_id) {
   `).all(workspace_id);
 }
 
-export function generateBeats(db, workspace_id) {
+export function generateBeats(db, workspace_id, generatedLoglines = new Map()) {
   const chapters = db.prepare(
     'SELECT * FROM chapters WHERE workspace_id = ? ORDER BY position ASC'
   ).all(workspace_id);
@@ -34,7 +34,7 @@ export function generateBeats(db, workspace_id) {
     chs.forEach((ch, i) => {
       const act = i < total * 0.25 ? 'I' : i < total * 0.75 ? 'II' : 'III';
       const beat = `Beat ${i + 1}: ${ch.title}`;
-      const logline = `Chapter ${i + 1} beat — ${act === 'I' ? 'Setup' : act === 'II' ? 'Confrontation' : 'Resolution'}`;
+      const logline = generatedLoglines.get(ch.id) ?? `Chapter ${i + 1} beat — ${act === 'I' ? 'Setup' : act === 'II' ? 'Confrontation' : 'Resolution'}`;
       const prior = existing.get(ch.id);
       if (prior) reposition.run(i, act, prior.id, workspace_id);
       else insertBeat.run(workspace_id, ch.id, act, beat, logline, i, now, now);
