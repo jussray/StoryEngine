@@ -4,6 +4,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { json } from '../lib/miniRouter.js';
 import { requireRole, requireWorkspaceAccess } from '../lib/securityContext.js';
+import { MOTION_LADDER, MOTION_RENDERER_OPTIONS, validateVisualWonder } from '../lib/visualWonder.js';
 import {
   VIDEO_ENGINE_OPTIONS,
   createStoryVideoJob,
@@ -103,6 +104,12 @@ export default function videoEngineRoutes(router, db) {
   router.get('/api/video-engine/options', (req, res) => {
     json(res, 200, {
       ...VIDEO_ENGINE_OPTIONS,
+      motion: {
+        policy: 'lowest_sufficient_motion',
+        ladder: MOTION_LADDER,
+        renderer_classes: MOTION_RENDERER_OPTIONS,
+        vendor_binding_allowed: false
+      },
       shot_editor: storyVideoShotEditorOptions(),
       composition_profiles: VIDEO_COMPOSITION_PROFILES,
       render_router: {
@@ -188,10 +195,29 @@ export default function videoEngineRoutes(router, db) {
     if (!workspaceId) return json(res, 400, { error: 'workspace_id is required.' });
     if (!requireWorkspaceAccess(req, res, workspaceId)) return;
     try {
+      const visualWonder = validateVisualWonder(req.body || {});
+      const requestedAspectRatio = String(req.body?.aspect_ratio || '16:9').trim();
+      const motionAspectRatio = visualWonder?.motion_brief?.aspect_ratio;
+      if (motionAspectRatio && motionAspectRatio !== requestedAspectRatio) {
+        return json(res, 400, {
+          error: 'MOTION_BRIEF_ASPECT_RATIO_MISMATCH',
+          requested_aspect_ratio: requestedAspectRatio,
+          motion_brief_aspect_ratio: motionAspectRatio
+        });
+      }
+      if (visualWonder?.motion_brief?.requires_generative_provider === true) {
+        return json(res, 409, {
+          error: 'GENERATIVE_RENDERER_UNAVAILABLE',
+          state: 'provider_required',
+          motion_level: visualWonder.motion_brief.level,
+          required_renderer: visualWonder.motion_brief.renderer,
+          provider_generation_enabled: false
+        });
+      }
       const created = createStoryVideoJob(db, req.body || {});
       const synchronized = attachSyncAvenueToStoryVideoJob(db, created, req.body || {});
       const renderBound = bindSyncAvenueRendererDirections(db, synchronized);
-      json(res, 201, renderBound);
+      json(res, 201, { ...renderBound, visual_wonder: visualWonder });
     } catch (error) {
       json(res, /not found/i.test(error.message) ? 404 : 400, {
         error: error.message,

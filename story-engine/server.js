@@ -13,7 +13,7 @@ import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAcc
 import { enforcePageAccess } from './lib/pageGuard.js';
 import { resolvePublicPath } from './lib/staticPath.js';
 import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
-import { startOODALoop } from './lib/oodaProcessor.js';
+import { filterOodaRecordsForIdentity, startOODALoop } from './lib/oodaProcessor.js';
 import { startRuntimeScheduler } from './lib/runtimeDispatcher.js';
 import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
@@ -37,6 +37,7 @@ import eventRetentionRoutes from './routes/eventRetention.js';
 import releaseGateRoutes from './routes/releaseGate.js';
 import releaseAttemptRoutes from './routes/releaseAttempts.js';
 import controlRoomRoutes from './routes/controlRoom.js';
+import productBuildControlRoutes from './routes/productBuildControl.js';
 import memoryRoutes from './routes/memory.js';
 import performanceRoutes from './routes/performance.js';
 import studioRoutes from './routes/studio.js';
@@ -114,6 +115,7 @@ eventRetentionRoutes(router, db);
 releaseGateRoutes(router, db);
 releaseAttemptRoutes(router, db);
 controlRoomRoutes(router, db);
+productBuildControlRoutes(router, db);
 memoryRoutes(router, db);
 performanceRoutes(router, db);
 studioRoutes(router, db);
@@ -135,7 +137,7 @@ syncAvenueRoutes(router, db);
 videoEngineRoutes(router, db);
 imageEngineRoutes(router, db);
 
-const oodaClients = new Set();
+const oodaClients = new Map();
 let latestIncidents = [];
 
 function sendSse(res, name, data) {
@@ -143,12 +145,23 @@ function sendSse(res, name, data) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
+function workspaceIdentitySnapshot(identity = {}) {
+  return {
+    workspace_ids: Array.isArray(identity?.workspace_ids)
+      ? identity.workspace_ids.map(String)
+      : []
+  };
+}
+
 function broadcastIncidents(incidents) {
   latestIncidents = incidents;
-  for (const res of oodaClients) sendSse(res, 'incidents', incidents);
+  for (const [res, identity] of oodaClients) {
+    sendSse(res, 'incidents', filterOodaRecordsForIdentity(incidents, identity));
+  }
 }
 
 function openOodaStream(req, res) {
+  const identity = workspaceIdentitySnapshot(req.auth);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-store',
@@ -156,8 +169,8 @@ function openOodaStream(req, res) {
     'X-Accel-Buffering': 'no'
   });
   sendSse(res, 'heartbeat', { t: Date.now(), request_id: req.request_id });
-  sendSse(res, 'incidents', latestIncidents);
-  oodaClients.add(res);
+  sendSse(res, 'incidents', filterOodaRecordsForIdentity(latestIncidents, identity));
+  oodaClients.set(res, identity);
   req.on('close', () => oodaClients.delete(res));
 }
 
@@ -269,7 +282,13 @@ server.requestTimeout = Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 120_000);
 server.headersTimeout = Number(process.env.HTTP_HEADERS_TIMEOUT_MS || 15_000);
 server.keepAliveTimeout = Number(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || 5_000);
 
-startOODALoop(db, 30_000, incidents => {
+// Browser fixtures are inserted after startup; only the test process can
+// shorten the polling interval. Production keeps its original cadence.
+const testOodaInterval = Number(process.env.OODA_INTERVAL_MS);
+const oodaInterval = process.env.NODE_ENV === 'test' && Number.isFinite(testOodaInterval)
+  ? Math.max(250, Math.min(30_000, testOodaInterval))
+  : 30_000;
+startOODALoop(db, oodaInterval, incidents => {
   console.log(`[OODA] Active incidents: ${incidents.length}`);
   broadcastIncidents(incidents);
 });
