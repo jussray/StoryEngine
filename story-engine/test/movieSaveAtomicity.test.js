@@ -72,3 +72,19 @@ test('Save Beat rejects non-text input without mutating stored content', () => {
     assert.equal(db.prepare('SELECT logline FROM movie_beats WHERE id=?').get(beat.id).logline, beat.logline);
   } finally { db.close(); }
 });
+
+test('generated loglines populate new beats without replacing creator edits', () => {
+  const { db, beat, req, res, save } = fixture();
+  try {
+    save(req, res);
+    db.exec("INSERT INTO chapters (workspace_id, chapter_id, title, position) VALUES ('save-proof', 'two', 'Next', 1)");
+    const chapters = db.prepare("SELECT id FROM chapters WHERE workspace_id='save-proof' ORDER BY position").all();
+    const result = generateBeats(db, 'save-proof', new Map([
+      [chapters[0].id, 'Do not overwrite'],
+      [chapters[1].id, 'The established lore shapes the next scene']
+    ]));
+    assert.equal(result[0].id, beat.id);
+    assert.equal(result[0].logline, 'Revised');
+    assert.equal(result[1].logline, 'The established lore shapes the next scene');
+  } finally { db.close(); }
+});
