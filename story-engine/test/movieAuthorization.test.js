@@ -51,3 +51,24 @@ test('movie beat generation denies foreign workspace before release side effects
   assert.equal(res.status, 403);
   assert.equal(res.body.error, 'workspace_forbidden');
 });
+
+import { DatabaseSync } from 'node:sqlite';
+import { generateBeats, updateBeat } from '../models/movieModel.js';
+
+test('regeneration preserves existing beat identity and manual logline', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE chapters (id INTEGER PRIMARY KEY, workspace_id TEXT, title TEXT, position INTEGER);
+      CREATE TABLE movie_beats (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT, chapter_id INTEGER, act TEXT, beat TEXT, logline TEXT, position INTEGER, created_at INTEGER, updated_at INTEGER);
+      INSERT INTO chapters VALUES (1, 'a', 'Opening', 0), (2, 'b', 'Other', 0);`);
+    const [first] = generateBeats(db, 'a');
+    const [other] = generateBeats(db, 'b');
+    updateBeat(db, first.id, { logline: 'Creator approved logline' });
+    db.exec("INSERT INTO chapters VALUES (3, 'a', 'Next', 1)");
+    const beats = generateBeats(db, 'a');
+    assert.equal(beats.length, 2);
+    assert.equal(beats[0].id, first.id);
+    assert.equal(beats[0].logline, 'Creator approved logline');
+    assert.equal(generateBeats(db, 'b')[0].id, other.id);
+  } finally { db.close(); }
+});

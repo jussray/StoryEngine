@@ -309,7 +309,7 @@ export function buildStoryVideoBlueprint(db, input = {}) {
   };
 }
 
-function ratio(value) { return value === '9:16' ? '9/16' : value === '1:1' ? '1/1' : '16/9'; }
+function ratio(value) { return value === '9:16' ? '9/16' : value === '1:1' ? '1/1' : value === '4:5' ? '4/5' : '16/9'; }
 
 function renderArtifact(blueprint, jobId) {
   const theme = blueprint.preview_theme || { bg: '#09080d', panel: '#15121d', accent: '#a77cff' };
