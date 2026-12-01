@@ -31,6 +31,10 @@ test('intent router is a public bootstrap asset and scoped intents fail closed w
   expect(asset.status()).toBe(200);
   expect(await asset.text()).toContain('L99IntentRouter');
 
+  await page.goto('/front_door.html');
+  await expect(page.locator('#intentButtons button')).toHaveCount(0);
+  await expect(page.locator('#intentControls')).toBeHidden();
+
   await establishBrowserSession(page);
   await page.goto('/front_door.html');
 

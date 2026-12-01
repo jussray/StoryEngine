@@ -1,12 +1,22 @@
 import { test, expect } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { relative, isAbsolute, basename } from 'node:path';
 
 import { CREATOR_BOOTSTRAP_KEY, establishBrowserSession } from './session.js';
 
-const DB_PATH = fileURLToPath(new URL('../db/l99.db', import.meta.url));
+const DB_PATH = process.env.L99_PLAYWRIGHT_DB_PATH;
+function assertIsolatedDb() {
+  const location = DB_PATH && relative(tmpdir(), DB_PATH);
+  if (!location || isAbsolute(location) || !/^l99-playwright-[^/\\]+[/\\]l99\.db$/.test(location)
+      || basename(DB_PATH) !== 'l99.db' || !existsSync(DB_PATH)) {
+    throw new Error('Expected initialized isolated Playwright database; refusing repository or production DB access.');
+  }
+}
 
-test('OODA snapshot, timeline, and live SSE stay inside the authenticated workspace', async ({ page }) => {
+test('OODA snapshot, timeline, and live SSE enforce global administrator authority', async ({ page }) => {
+  assertIsolatedDb();
   const nonce = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const correlationId = `playwright-ooda-correlation-${nonce}`;
   const allowedIncidentId = `playwright-ooda-allowed-${nonce}`;
@@ -31,39 +41,47 @@ test('OODA snapshot, timeline, and live SSE stay inside the authenticated worksp
     const creator = await page.goto('/story_engine.html');
     expect(creator?.status()).toBe(200);
 
+
+    // Scoped creator access to global operational telemetry is denied.
+    for (const path of ['/api/ooda/snapshot', `/api/ooda/timeline/${correlationId}`, '/api/ooda/incidents']) {
+      const denied = await page.context().request.get(path, { failOnStatusCode: false });
+      expect(denied.status(), path).toBe(403);
+    }
+    expect((await page.context().request.post('/api/auth/logout')).status()).toBe(200);
+    await establishBrowserSession(page);
+    await page.goto('/control_room.html');
+
+    // Only a global administrator may observe both isolated synthetic workspaces.
     const snapshotResponse = await page.context().request.get('/api/ooda/snapshot');
     expect(snapshotResponse.status()).toBe(200);
     const snapshot = await snapshotResponse.json();
     expect(snapshot.incidents.some(incident => incident.incident_id === allowedIncidentId)).toBe(true);
-    expect(snapshot.incidents.some(incident => incident.incident_id === forbiddenIncidentId)).toBe(false);
-    expect(snapshot.incidents.every(incident => incident.workspace_id === allowedWorkspace)).toBe(true);
+    expect(snapshot.incidents.some(incident => incident.incident_id === forbiddenIncidentId)).toBe(true);
 
     const timelineResponse = await page.context().request.get(`/api/ooda/timeline/${correlationId}`);
     expect(timelineResponse.status()).toBe(200);
     const timeline = await timelineResponse.json();
     expect(timeline.timeline.some(item => item.incident_id === allowedIncidentId)).toBe(true);
-    expect(timeline.timeline.some(item => item.incident_id === forbiddenIncidentId)).toBe(false);
-    expect(timeline.timeline.every(item => item.workspace_id === allowedWorkspace)).toBe(true);
+    expect(timeline.timeline.some(item => item.incident_id === forbiddenIncidentId)).toBe(true);
 
-    const liveIncidents = await page.evaluate(({ allowedIncidentId: expectedIncidentId }) => new Promise((resolve, reject) => {
+    const liveIncidents = await page.evaluate(({ allowedIncidentId: expectedIncidentId, forbiddenIncidentId: otherIncidentId }) => new Promise((resolve, reject) => {
       const source = new EventSource('/api/ooda/incidents');
       const timer = setTimeout(() => {
         source.close();
-        reject(new Error('Timed out waiting for workspace-scoped OODA SSE incidents.'));
+        reject(new Error('Timed out waiting for global-administrator OODA SSE incidents.'));
       }, 5000);
 
       source.addEventListener('incidents', event => {
         const incidents = JSON.parse(event.data || '[]');
-        if (!incidents.some(incident => incident.incident_id === expectedIncidentId)) return;
+        if (![expectedIncidentId, otherIncidentId].every(id => incidents.some(incident => incident.incident_id === id))) return;
         clearTimeout(timer);
         source.close();
         resolve(incidents);
       });
-    }), { allowedIncidentId });
+    }), { allowedIncidentId, forbiddenIncidentId });
 
     expect(liveIncidents.some(incident => incident.incident_id === allowedIncidentId)).toBe(true);
-    expect(liveIncidents.some(incident => incident.incident_id === forbiddenIncidentId)).toBe(false);
-    expect(liveIncidents.every(incident => incident.workspace_id === allowedWorkspace)).toBe(true);
+    expect(liveIncidents.some(incident => incident.incident_id === forbiddenIncidentId)).toBe(true);
   } finally {
     const cleanup = new DatabaseSync(DB_PATH);
     cleanup.prepare('DELETE FROM lindymode_incidents WHERE incident_id IN (?, ?)')

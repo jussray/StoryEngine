@@ -101,6 +101,12 @@
     }
     .context-hint strong { color: var(--gold); font-weight: 600; }
 
+    #intentControls { width: 100%; margin: 1rem 0; }
+    #intentControls p { font-size: .85rem; color: var(--muted); }
+    #intentButtons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem; }
+    #intentButtons button { min-height: 44px; border: 1px solid var(--line); border-radius: .75rem; background: var(--panel); color: var(--text); padding: .5rem; cursor: pointer; }
+    #intentButtons button:disabled { opacity: .5; cursor: not-allowed; }
+    #intentButtons button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
     .front-actions, .shape-actions { width: 100%; display: flex; justify-content: center; }
     .primary {
       width: 100%; max-width: 420px; height: 56px; border: 0; border-radius: 999px;
@@ -235,6 +241,10 @@
             </div>
           </div>
         </div>
+        <section id="intentControls" class="hidden" aria-label="Continue in your workspace">
+          <p id="contextNote" role="status"></p>
+          <div id="intentButtons"></div>
+        </section>
         <div class="creator-exit"><button id="signOutBtn" type="button">Sign out</button></div>
       <div class="front-actions">
           <button class="primary" id="startBtn" type="button" disabled>Begin creating <span aria-hidden="true">→</span></button>
@@ -432,7 +442,44 @@
     const loginBtn = document.getElementById('loginBtn');
     const loginMessage = document.getElementById('loginMessage');
 
+    const intentControls = document.getElementById('intentControls');
+    const intentButtons = document.getElementById('intentButtons');
+    const contextNote = document.getElementById('contextNote');
+
+    function clearIntentControls() {
+      intentControls.classList.add('hidden');
+      intentButtons.replaceChildren();
+      contextNote.textContent = '';
+    }
+
+    function renderIntentControls(session) {
+      clearIntentControls();
+      const router = window.L99IntentRouter;
+      const role = session?.session?.role;
+      if (!session?.authenticated || !creatorRoles.has(role) || !router) return;
+      const source = window.location.href;
+      const context = new URL(source).searchParams;
+      contextNote.textContent = role !== 'administrator'
+        ? 'Operator actions require an administrator session.'
+        : !context.get('workspace_id')
+          ? 'Open or create a story to continue in a workspace.'
+          : !context.get('run_id')
+            ? 'Select an active run to use run controls.'
+            : 'Continue in the room that owns your current task.';
+      for (const [id, item] of Object.entries(router.INTENTS)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = item.label;
+        button.title = item.description;
+        button.disabled = !router.isAvailable(id, source, role);
+        button.addEventListener('click', () => router.route(id, source, role));
+        intentButtons.append(button);
+      }
+      intentControls.classList.remove('hidden');
+    }
+
     function showPortal() {
+      clearIntentControls();
       guestPortal.classList.remove('hidden');
       guestLogin.classList.add('hidden');
       creatorShell.classList.add('hidden');
@@ -440,6 +487,7 @@
     }
 
     function showLogin() {
+      clearIntentControls();
       guestPortal.classList.add('hidden');
       guestLogin.classList.remove('hidden');
       creatorShell.classList.add('hidden');
@@ -448,11 +496,12 @@
 
     const creatorRoles = new Set(['creator', 'editor', 'reviewer', 'release_manager', 'administrator']);
 
-    function showCreator() {
+    function showCreator(session) {
       guestPortal.classList.add('hidden');
       guestLogin.classList.add('hidden');
       creatorShell.classList.remove('hidden');
       loginKey.value = '';
+      renderIntentControls(session);
     }
 
     function allowCreator(session) {
@@ -479,7 +528,7 @@
       try {
         const session = await window.L99Auth.signInWithAccessKey(key);
         if (!allowCreator(session)) throw new Error('This account does not have creator access.');
-        showCreator();
+        showCreator(session);
         window.scrollTo({ top: 0, behavior: 'instant' });
       } catch (error) {
         loginMessage.textContent = error.message || 'Sign-in was not completed.';
@@ -500,7 +549,7 @@
     const directLogin = new URLSearchParams(window.location.search).get('view') === 'login';
     void window.L99Auth.currentSession()
       .then(session => {
-        if (allowCreator(session)) showCreator();
+        if (allowCreator(session)) showCreator(session);
         else if (directLogin) showLogin();
         else showPortal();
       })

@@ -282,7 +282,13 @@ server.requestTimeout = Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 120_000);
 server.headersTimeout = Number(process.env.HTTP_HEADERS_TIMEOUT_MS || 15_000);
 server.keepAliveTimeout = Number(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || 5_000);
 
-startOODALoop(db, 30_000, incidents => {
+// Browser fixtures are inserted after startup; only the test process can
+// shorten the polling interval. Production keeps its original cadence.
+const testOodaInterval = Number(process.env.OODA_INTERVAL_MS);
+const oodaInterval = process.env.NODE_ENV === 'test' && Number.isFinite(testOodaInterval)
+  ? Math.max(250, Math.min(30_000, testOodaInterval))
+  : 30_000;
+startOODALoop(db, oodaInterval, incidents => {
   console.log(`[OODA] Active incidents: ${incidents.length}`);
   broadcastIncidents(incidents);
 });
