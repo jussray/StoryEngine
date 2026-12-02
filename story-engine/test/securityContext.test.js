@@ -9,6 +9,7 @@ import {
   requireHumanAuthority,
   assertWorkspaceAccess,
   requireWorkspaceAccess,
+  requestContext,
   requestSessionToken,
   resolveRequestIdentity,
   revokeSession,
@@ -278,4 +279,18 @@ test('workspace access uses params/query helper instead of trusting unparsed bod
   assert.equal(allowed, false);
   assert.equal(res.status, 403);
   assert.equal(res.body.error, 'workspace_forbidden');
+});
+
+test('request context emits HSTS with a non-zero max-age (regression guard: live site served max-age=0)', () => {
+  const req = { method: 'GET', headers: {}, request_id: 'req_hsts' };
+  const res = mockRes();
+  let nextCalled = false;
+
+  requestContext(req, res, () => { nextCalled = true; });
+
+  assert.equal(nextCalled, true);
+  const hsts = res.headers['Strict-Transport-Security'];
+  assert.equal(typeof hsts, 'string', 'Strict-Transport-Security header must be set');
+  const maxAge = Number(/max-age=(\d+)/.exec(hsts)?.[1]);
+  assert.ok(Number.isInteger(maxAge) && maxAge >= 2592000, `HSTS max-age must be at least 2592000, got: ${hsts}`);
 });
