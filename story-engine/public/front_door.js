@@ -25,9 +25,11 @@ function formatDate(value) {
 
 function healthMeta(story) {
   const count = Number(story.active_incident_count || 0);
-  if (count === 0) return { label: 'Healthy', className: 'health-good' };
+  const stateVersion = Number(story.continuity_state_version || 0);
   if (story.highest_severity === 'sev3') return { label: `${count} critical`, className: 'health-critical' };
-  return { label: `${count} drift alert${count === 1 ? '' : 's'}`, className: 'health-watch' };
+  if (count > 0) return { label: `${count} drift alert${count === 1 ? '' : 's'}`, className: 'health-watch' };
+  if (Number.isInteger(stateVersion) && stateVersion > 0) return { label: 'Healthy', className: 'health-good' };
+  return { label: 'Unknown', className: 'health-watch' };
 }
 
 function renderStories(stories) {
