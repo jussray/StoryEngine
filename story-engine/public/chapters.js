@@ -81,8 +81,8 @@ function openChapter(id) {
 
 function resetLindyPanel() {
   currentIncidentId = null;
-  lindyBadgeEl.textContent = 'Ready';
-  lindyBadgeEl.className = 'health-pill health-good';
+  lindyBadgeEl.textContent = 'Not evaluated';
+  lindyBadgeEl.className = 'health-pill health-watch';
   lindySummaryEl.textContent = 'Run a continuity check when you want the system to review this chapter.';
   lindyFindingsEl.innerHTML = '';
   lindyRecoveryEl.classList.add('hidden');
@@ -114,22 +114,16 @@ async function loadHealth() {
   healthStatus.textContent = 'Loading…';
   healthStatus.className = 'health-text-watch';
   try {
-    const [stateResult, incidents] = await Promise.all([
-      fetch(`/api/lindymode/state/${encodeURIComponent(workspace_id)}`).then(async response => {
-        if (response.status === 404) return null;
-        if (!response.ok) throw new Error(`State request failed: ${response.status}`);
-        return response.json();
-      }),
-      api(`/api/lindymode/incidents/${encodeURIComponent(workspace_id)}?status=active&limit=100`)
-    ]);
-    if (!Array.isArray(incidents)) throw new Error('Invalid incident response');
-    document.getElementById('activeDrift').textContent = String(incidents.length);
-    document.getElementById('povStatus').textContent = typeof stateResult?.pov === 'string' ? stateResult.pov.replaceAll('_', ' ') : 'Not set';
-    const hasState = Number.isInteger(stateResult?.version) && stateResult.version > 0;
-    document.getElementById('stateVersion').textContent = hasState ? `v${stateResult.version}` : '—';
-    const hasCritical = incidents.some(item => item?.severity === 'sev3');
-    healthStatus.textContent = hasCritical ? 'Critical' : incidents.length ? 'Needs review' : hasState ? 'Healthy' : 'Unknown';
-    healthStatus.className = hasCritical ? 'health-text-critical' : incidents.length || !hasState ? 'health-text-watch' : 'health-text-good';
+    const health = await api(`/api/intents/continuity-health/${encodeURIComponent(workspace_id)}`);
+    document.getElementById('activeDrift').textContent = String(Number(health.active_incident_count || 0));
+    document.getElementById('povStatus').textContent = health.pov ? String(health.pov).replaceAll('_', ' ') : 'Not set';
+    document.getElementById('stateVersion').textContent = health.state_version ? `v${health.state_version}` : '—';
+    healthStatus.textContent = health.label || 'Unknown';
+    healthStatus.className = health.status === 'critical'
+      ? 'health-text-critical'
+      : health.safe_to_render_green
+        ? 'health-text-good'
+        : 'health-text-watch';
   } catch {
     healthStatus.textContent = 'Unavailable';
     healthStatus.className = 'health-text-watch';
@@ -154,6 +148,15 @@ function scheduleAutosave() {
 
 function renderLindyResult(result) {
   const incidents = Array.isArray(result?.incidents) ? result.incidents : [];
+  if (result?.state_missing) {
+    currentIncidentId = null;
+    lindyBadgeEl.textContent = 'Not evaluated';
+    lindyBadgeEl.className = 'health-pill health-watch';
+    lindySummaryEl.textContent = 'Continuity state has not been established for this workspace yet.';
+    lindyFindingsEl.innerHTML = '';
+    lindyRecoveryEl.classList.add('hidden');
+    return;
+  }
   if (!incidents.length) {
     currentIncidentId = null;
     lindyBadgeEl.textContent = 'Healthy';
