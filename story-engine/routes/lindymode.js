@@ -45,6 +45,12 @@ function resolveContinuityIncident(db, incidentId, body) {
 export default function lindymodeRoutes(router, db) {
   // User-facing outcome requests. Callers describe the outcome; the server owns
   // the choice of Lindymode as the internal implementation.
+  router.get('/api/intents/continuity-health/:workspace_id', (req, res) => {
+    const { workspace_id } = req.params;
+    if (!requireWorkspaceAccess(req, res, workspace_id)) return;
+    json(res, 200, Lindy.getContinuityHealth(db, workspace_id));
+  });
+
   router.post('/api/intents/check-continuity/:chapter_id', (req, res) => {
     if (rejectCallerSelectedControlMode(req, res)) return;
     const chapter = Chapter.get(db, Number(req.params.chapter_id));
