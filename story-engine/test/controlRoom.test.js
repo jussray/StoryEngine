@@ -46,6 +46,24 @@ function seedWorkspace(db, workspaceId = 'workspace-control-room') {
   return workspaceId;
 }
 
+test('control room marks continuity unknown when a story has no observed continuity state', () => {
+  const db = createDb();
+  const now = Date.now();
+  db.prepare(`
+    INSERT INTO stories (workspace_id, title, schema_version, created_at, updated_at)
+    VALUES ('workspace-unobserved', 'Unobserved Story', '1.0.0', ?, ?)
+  `).run(now, now);
+
+  const overview = buildControlRoomOverview(db, now);
+  const lindy = overview.pipeline_health.find(item => item.key === 'lindymode');
+
+  assert.equal(overview.continuity_health.status, 'unknown');
+  assert.equal(overview.continuity_health.story_count, 1);
+  assert.equal(overview.continuity_health.evaluated_story_count, 0);
+  assert.equal(lindy.status, 'unknown');
+  db.close();
+});
+
 test('overview works when memory tables are empty', () => {
   const db = createDb();
   seedWorkspace(db);
