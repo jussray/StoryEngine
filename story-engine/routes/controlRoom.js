@@ -108,7 +108,65 @@ function lineageHealth(db) {
   };
 }
 
-function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed) {
+function continuityEvidenceSignals(db) {
+  if (!tableExists(db, 'stories') || !tableExists(db, 'lindymode_state') || !tableExists(db, 'lindymode_incidents')) {
+    return {
+      status: 'unknown',
+      label: 'Unknown',
+      story_count: 0,
+      evaluated_story_count: 0,
+      active_incident_count: 0,
+      critical_incident_count: 0,
+      evidence_complete: false
+    };
+  }
+
+  const storyCount = Number(db.prepare('SELECT COUNT(*) AS count FROM stories').get()?.count || 0);
+  const evaluatedStoryCount = Number(db.prepare(`
+    SELECT COUNT(DISTINCT s.workspace_id) AS count
+    FROM stories s
+    JOIN lindymode_state ls ON ls.workspace_id = s.workspace_id
+    WHERE ls.version > 0
+  `).get()?.count || 0);
+  const activeIncidentCount = Number(db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM lindymode_incidents
+    WHERE status = 'active'
+  `).get()?.count || 0);
+  const criticalIncidentCount = Number(db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM lindymode_incidents
+    WHERE status = 'active' AND severity = 'sev3'
+  `).get()?.count || 0);
+
+  let status = 'unknown';
+  let label = 'Unknown';
+  if (criticalIncidentCount > 0) {
+    status = 'critical';
+    label = 'Critical';
+  } else if (activeIncidentCount > 0) {
+    status = 'watch';
+    label = 'Needs review';
+  } else if (storyCount === 0) {
+    status = 'idle';
+    label = 'No stories';
+  } else if (evaluatedStoryCount === storyCount) {
+    status = 'ok';
+    label = 'Healthy';
+  }
+
+  return {
+    status,
+    label,
+    story_count: storyCount,
+    evaluated_story_count: evaluatedStoryCount,
+    active_incident_count: activeIncidentCount,
+    critical_incident_count: criticalIncidentCount,
+    evidence_complete: storyCount > 0 && evaluatedStoryCount === storyCount
+  };
+}
+
+function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed, continuity) {
   const running = Number(snapshot.overview?.running_dispatches || 0);
   const failed = Number(snapshot.overview?.runtime_failures || 0);
   const gateBlocked = Number(snapshot.overview?.release_gate_blocked_count || 0);
@@ -118,7 +176,7 @@ function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudi
     { key: 'ghost', label: 'Ghost', status: brain.current?.current_stage === 'ghost' ? 'running' : 'ok' },
     { key: 'blader', label: 'Blader', status: blader.below_threshold_count ? 'watch' : blader.last_run ? 'ok' : 'idle' },
     { key: 'ip_seed', label: 'IP Seed', status: ipSeed.refresh_needed_count ? 'watch' : ipSeed.seed_count ? 'ready' : 'idle' },
-    { key: 'lindymode', label: 'Lindymode', status: snapshot.incidents?.length ? 'watch' : 'ok' },
+    { key: 'lindymode', label: 'Lindymode', status: continuity.status },
     { key: 'ooda', label: 'OODA Loop', status: 'running' },
     { key: 'redteam', label: 'Redteam', status: brain.current?.current_stage?.startsWith('redteam') ? 'running' : 'ok' },
     { key: 'runtime', label: 'Runtime', status: failed ? 'error' : running ? 'running' : 'ok' },
@@ -147,6 +205,7 @@ export function buildControlRoomOverview(db, now = Date.now()) {
   const founderEconomics = founderEconomicsOverview(db);
   const llm = llmRoutingSnapshot();
   const lineage = lineageHealth(db);
+  const continuity = continuityEvidenceSignals(db);
   const blader = bladerHealthSnapshot(db);
   const ipSeed = ipSeedOverview(db);
   return {
@@ -162,10 +221,11 @@ export function buildControlRoomOverview(db, now = Date.now()) {
     ip_studio: ipStudio,
     campaign_studio: campaignStudio,
     lineage_health: lineage,
+    continuity_health: continuity,
     founder_economics: founderEconomics,
     llm_gateway: llm,
     recent_run_summaries: runSummaries,
-    pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed)
+    pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed, continuity)
   };
 }
 
