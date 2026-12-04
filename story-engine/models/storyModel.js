@@ -31,6 +31,8 @@ function selectList(db, whereSql = '', params = []) {
         WHERE li.workspace_id = s.workspace_id AND li.status = 'active') AS active_incident_count,
       (SELECT MAX(li.severity) FROM lindymode_incidents li
         WHERE li.workspace_id = s.workspace_id AND li.status = 'active') AS highest_severity,
+      COALESCE((SELECT MAX(ls.version) FROM lindymode_state ls
+        WHERE ls.workspace_id = s.workspace_id), 0) AS continuity_state_version,
       (SELECT MAX(e.created_at) FROM events e WHERE e.workspace_id = s.workspace_id) AS last_activity_at
     FROM stories s
     ${whereSql}
