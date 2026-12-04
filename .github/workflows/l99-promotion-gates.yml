@@ -3,54 +3,8 @@ name: L99 Promotion Gates
 on:
   push:
     branches: [main]
-    paths:
-      - 'AGENTS.md'
-      - 'AGENTS_FOUNDER_INTELLIGENCE.md'
-      - 'GLOBAL_AI.md'
-      - 'runtime/**'
-      - 'policies/**'
-      - 'schemas/**'
-      - 'configs/**'
-      - 'samples/**'
-      - 'docs/**'
-      - 'artifacts/**'
-      - 'dashboards/**'
-      - '.security/**'
-      - '.control/**'
-      - '.control-room/**'
-      - '.mcp.json'
-      - '.mcp.example.json'
-      - '.vscode/mcp.json'
-      - 'scripts/verify_mcp_config.py'
-      - 'control-room.manifest.json'
-      - 'story-engine/**'
-      - '.github/workflows/l99-promotion-gates.yml'
-      - '.github/workflows/publish-control-room-status.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'AGENTS.md'
-      - 'AGENTS_FOUNDER_INTELLIGENCE.md'
-      - 'GLOBAL_AI.md'
-      - 'runtime/**'
-      - 'policies/**'
-      - 'schemas/**'
-      - 'configs/**'
-      - 'samples/**'
-      - 'docs/**'
-      - 'artifacts/**'
-      - 'dashboards/**'
-      - '.security/**'
-      - '.control/**'
-      - '.control-room/**'
-      - '.mcp.json'
-      - '.mcp.example.json'
-      - '.vscode/mcp.json'
-      - 'scripts/verify_mcp_config.py'
-      - 'control-room.manifest.json'
-      - 'story-engine/**'
-      - '.github/workflows/l99-promotion-gates.yml'
-      - '.github/workflows/publish-control-room-status.yml'
   workflow_dispatch:
 
 permissions:
@@ -217,3 +171,26 @@ jobs:
           path: artifacts/founder-truth-receipt/${{ env.EXPECTED_HEAD_SHA }}.json
           if-no-files-found: error
           retention-days: 7
+
+  promotion-signal:
+    name: Promotion gates
+    if: ${{ always() }}
+    needs: [mcp-config, capability-contract, federation-contract, promotion-gates, auth-contract, founder-truth]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every exact-head prerequisite to succeed
+        env:
+          PREREQUISITES: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          jobs = json.loads(os.environ["PREREQUISITES"])
+          expected = {"mcp-config", "capability-contract", "federation-contract",
+                      "promotion-gates", "auth-contract", "founder-truth"}
+          if set(jobs) != expected or any(jobs[name].get("result") != "success" for name in expected):
+              raise SystemExit("Promotion prerequisites incomplete or failed")
+          print("All exact-head promotion prerequisites passed")
+          PY
