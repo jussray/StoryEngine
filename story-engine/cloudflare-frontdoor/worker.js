@@ -126,6 +126,13 @@ export default {
       return await fetch(new Request(target, request));
     } catch {
       return unavailable(502, 'StoryEngine runtime is temporarily unavailable.');
-    }
+    }  },
+  // The existing cron has no authorized workload; never forward it to runtime.
+  scheduled(controller) {
+    console.log(JSON.stringify({
+      event: 'storyengine.cron.noop',
+      cron: controller.cron,
+      scheduledTime: controller.scheduledTime
+    }));
   }
 };
