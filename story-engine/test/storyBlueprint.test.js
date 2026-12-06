@@ -245,3 +245,35 @@ test('conversion rejects a Blueprint whose source Genome declares another worksp
 
   db.close();
 });
+
+
+test('title-only and partially empty manuscripts stop at Lindymode before OODA or Redteam', () => {
+  for (const partial of [false, true]) {
+    const db = createDb();
+    try {
+      const workspaceId = Story.create(db, { title: 'Incomplete manuscript', genre: 'educational', pitch: 'A story about plants.', ...TEST_IDENTITY });
+      upsertCreativeProfile(db, workspaceId, {
+        story_vision: 'A story about plants.', story_kind: 'educational', emotional_effect: 'wonder',
+        medium: 'book', audience: 'adult', goal: 'entertain_and_teach'
+      });
+      if (partial) Chapter.create(db, workspaceId, { title: 'One', content: 'A real manuscript.', position: 0 });
+      Chapter.create(db, workspaceId, { title: 'A title is not manuscript content', content: '   ', position: 1 });
+      const blueprint = buildStoryBlueprint(db, workspaceId);
+      const gate = blueprint.blueprint.seed_gate;
+      assert.equal(gate.status, 'blocked_lindymode');
+      assert.equal(gate.lindymode_validation.status, 'blocked');
+      assert.ok(gate.lindymode_validation.findings.some(finding => finding.code === 'seed_empty_source_units'));
+      assert.equal(gate.ooda_decision.status, 'not_run');
+      assert.equal(gate.ooda_decision.decision_id, null);
+      assert.equal(gate.redteam_seed_check.status, 'not_run');
+      assert.equal(gate.redteam_seed_check.challenged_at, null);
+      assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
+      const before = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+      assert.throws(() => convertBlueprint(db, workspaceId, 'youtube_short'), /Seed is not conversion-ready/i);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories').get().count, before);
+      assert.equal(listBlueprintConversions(db, blueprint.blueprint_id).length, 0);
+    } finally {
+      db.close();
+    }
+  }
+});
