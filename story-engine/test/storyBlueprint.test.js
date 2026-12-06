@@ -281,3 +281,35 @@ test('title-only and partially empty manuscripts stop at Lindymode before OODA o
     }
   }
 });
+
+
+test('cached seed without consistent observed phase receipts cannot unlock any continuation until rebuilt', () => {
+  for (const corrupt of [
+    gate => { delete gate.lindymode_validation.status; },
+    gate => { gate.ooda_decision.passed = false; },
+    gate => { gate.redteam_seed_check.status = 'not_run'; }
+  ]) {
+    const db = createDb();
+    try {
+      const workspaceId = createValidatedBook(db);
+      const initial = buildStoryBlueprint(db, workspaceId);
+      assert.equal(initial.validation.passed, true);
+      const stored = db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?').get(initial.blueprint_id);
+      const old = JSON.parse(stored.blueprint_json);
+      corrupt(old.seed_gate);
+      db.prepare('UPDATE story_blueprints SET blueprint_json=? WHERE blueprint_id=?').run(JSON.stringify(old), initial.blueprint_id);
+      const options = getBlueprintContinuationOptions(db, workspaceId);
+      assert.equal(options.seed_gate.status, 'requires_revalidation');
+      assert.equal(options.seed_gate.conversion_ready, false);
+      assert.deepEqual(options.options, []);
+      const count = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+      assert.throws(() => convertBlueprint(db, workspaceId, 'youtube_short'), /Seed is not conversion-ready/);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories').get().count, count);
+      assert.equal(listBlueprintConversions(db, initial.blueprint_id).length, 0);
+      assert.equal(db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?').get(initial.blueprint_id).blueprint_json, JSON.stringify(old));
+      const rebuilt = buildStoryBlueprint(db, workspaceId);
+      assert.equal(rebuilt.validation.passed, true);
+      assert.ok(getBlueprintContinuationOptions(db, workspaceId).options.length > 0);
+    } finally { db.close(); }
+  }
+});
