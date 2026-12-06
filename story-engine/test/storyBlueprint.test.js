@@ -267,6 +267,10 @@ test('title-only and partially empty manuscripts stop at Lindymode before OODA o
       assert.equal(gate.ooda_decision.decision_id, null);
       assert.equal(gate.redteam_seed_check.status, 'not_run');
       assert.equal(gate.redteam_seed_check.challenged_at, null);
+      const receipt = db.prepare("SELECT payload FROM events WHERE workspace_id=? AND event_type='story_blueprint.seed_gate_completed' ORDER BY id DESC LIMIT 1").get(workspaceId);
+      const event = JSON.parse(receipt.payload);
+      assert.deepEqual(event.phase_statuses, { lindymode_validation: 'blocked', ooda_decision: 'not_run', redteam_seed_check: 'not_run' });
+      assert.equal(event.ooda_decision_id, null);
       assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
       const before = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
       assert.throws(() => convertBlueprint(db, workspaceId, 'youtube_short'), /Seed is not conversion-ready/i);
