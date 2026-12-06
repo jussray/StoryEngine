@@ -201,11 +201,38 @@ function continuationOptions(blueprint, seedGate) {
 
 function hydrateBlueprint(row) {
   if (!row) return null;
-  return {
-    ...row,
-    blueprint: parseJson(row.blueprint_json, {}),
-    validation: parseJson(row.validation_json, {})
-  };
+  const blueprint = parseJson(row.blueprint_json, {}) || {};
+  const validation = parseJson(row.validation_json, {}) || {};
+  const gate = blueprint.seed_gate;
+  const recordedGate = validation.seed_gate;
+  const stages = ['lindymode_validation', 'ooda_decision', 'redteam_seed_check'];
+  function hasCompletePhaseEvidence(candidate) {
+    return candidate?.status === 'conversion_ready' &&
+      candidate.conversion_ready === true &&
+      stages.every(stage => candidate[stage]?.status === 'completed' && candidate[stage]?.passed === true) &&
+      typeof candidate.ooda_decision.decision_id === 'string' && candidate.ooda_decision.decision_id.length > 0 &&
+      Number.isFinite(candidate.redteam_seed_check.challenged_at) && candidate.redteam_seed_check.challenged_at > 0;
+  }
+  const claimsReady = validation.passed === true || gate?.conversion_ready === true ||
+    gate?.status === 'conversion_ready' || recordedGate?.conversion_ready === true ||
+    (Array.isArray(blueprint.continuation_options) && blueprint.continuation_options.length > 0);
+  if (claimsReady && !(validation.passed === true && hasCompletePhaseEvidence(gate) &&
+      hasCompletePhaseEvidence(recordedGate) &&
+      gate.ooda_decision.decision_id === recordedGate.ooda_decision.decision_id &&
+      gate.redteam_seed_check.challenged_at === recordedGate.redteam_seed_check.challenged_at)) {
+    const blockedGate = { ...gate, status: 'requires_revalidation', conversion_ready: false };
+    return {
+      ...row,
+      blueprint: { ...blueprint, seed_gate: blockedGate, continuation_options: [],
+        proof: { ...blueprint.proof, validated_seed_source: false } },
+      validation: { ...validation, passed: false, status: 'requires_revalidation', seed_gate: blockedGate,
+        findings: [...(Array.isArray(validation.findings) ? validation.findings : []), {
+          severity: 'critical', code: 'seed_phase_evidence_missing_or_inconsistent',
+          message: 'Rebuild the seed to obtain consistent Lindymode, OODA and Redteam phase receipts.'
+        }] }
+    };
+  }
+  return { ...row, blueprint, validation };
 }
 
 function hydrateConversion(row) {
