@@ -3,6 +3,9 @@ name: Cloudflare Frontdoor Proof
 on:
   pull_request:
     paths:
+      - 'story-engine/lib/securityContext.js'
+      - 'story-engine/server.js'
+      - 'story-engine/test/durableSessions.test.js'
       - 'story-engine/cloudflare-frontdoor/**'
       - 'story-engine/wrangler.jsonc'
       - 'story-engine/config/domain-authority.json'

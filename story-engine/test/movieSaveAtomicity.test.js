@@ -44,12 +44,22 @@ test('Save Beat rolls back the edit when its event cannot be written', () => {
 });
 
 test('failed regeneration preserves the existing edited beats', () => {
-  const { db, beat } = fixture();
+  const { db, beat, req, res, save } = fixture();
   try {
-    db.exec("CREATE TRIGGER reject_new_beat BEFORE INSERT ON movie_beats BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END");
+    save(req, res);
+    assert.equal(res.status, 200);
+    // A new chapter forces a real INSERT; changed ordering also forces an
+    // existing beat UPDATE before that INSERT. Failure must roll back both.
+    db.exec("UPDATE chapters SET position=1 WHERE workspace_id='save-proof'");
+    db.exec("INSERT INTO chapters (workspace_id, chapter_id, title, position) VALUES ('save-proof', 'two', 'Next', 2), ('save-proof', 'three', 'Earlier', 0)");
+    const snapshot = {...db.prepare('SELECT * FROM movie_beats WHERE id=?').get(beat.id)};
+    // First new chapter succeeds, existing beat moves, final insertion fails.
+    db.exec("CREATE TRIGGER reject_new_beat BEFORE INSERT ON movie_beats WHEN NEW.position=2 BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END");
     assert.throws(() => generateBeats(db, 'save-proof'), /injected insert failure/);
-    assert.deepEqual({ ...db.prepare('SELECT * FROM movie_beats WHERE id=?').get(beat.id) },
-      Object.fromEntries(Object.entries(beat).filter(([key]) => key !== 'chapter_title')));
+    assert.deepEqual({...db.prepare('SELECT * FROM movie_beats WHERE id=?').get(beat.id)}, snapshot);
+    assert.equal(snapshot.logline, 'Revised');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM movie_beats WHERE workspace_id='save-proof'").get().n, 1);
+    assert.equal(db.isTransaction, false);
   } finally { db.close(); }
 });
 
@@ -60,5 +70,21 @@ test('Save Beat rejects non-text input without mutating stored content', () => {
     save(req, res);
     assert.equal(res.status, 400);
     assert.equal(db.prepare('SELECT logline FROM movie_beats WHERE id=?').get(beat.id).logline, beat.logline);
+  } finally { db.close(); }
+});
+
+test('generated loglines populate new beats without replacing creator edits', () => {
+  const { db, beat, req, res, save } = fixture();
+  try {
+    save(req, res);
+    db.exec("INSERT INTO chapters (workspace_id, chapter_id, title, position) VALUES ('save-proof', 'two', 'Next', 1)");
+    const chapters = db.prepare("SELECT id FROM chapters WHERE workspace_id='save-proof' ORDER BY position").all();
+    const result = generateBeats(db, 'save-proof', new Map([
+      [chapters[0].id, 'Do not overwrite'],
+      [chapters[1].id, 'The established lore shapes the next scene']
+    ]));
+    assert.equal(result[0].id, beat.id);
+    assert.equal(result[0].logline, 'Revised');
+    assert.equal(result[1].logline, 'The established lore shapes the next scene');
   } finally { db.close(); }
 });
