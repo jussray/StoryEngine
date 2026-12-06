@@ -82,3 +82,31 @@ test('Writing Room never renders missing or unavailable continuity evidence as g
   await expect(page.locator('#healthStatus')).toHaveText('Unavailable');
   await expect(page.locator('#healthStatus')).toHaveClass(/health-text-watch/);
 });
+
+
+test('Control Room shows historical seed phases without treating unknown evidence as ready', async ({ page }) => {
+  await establishBrowserSession(page);
+  await page.route('**/api/control-room/stream', route => route.abort());
+  await page.route('**/api/control-room/overview', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({
+      control_room_generated_at: 1000,
+      seed_validation_receipts: [
+        { workspace_id: 'seed-one', observed_at: 900, status: 'unknown', phases: {} },
+        { workspace_id: 'seed-two', observed_at: 800, status: 'blocked_lindymode',
+          phases: { lindymode_validation: 'blocked', ooda_decision: 'not_run', redteam_seed_check: 'not_run' } },
+        { workspace_id: 'seed-three', observed_at: 700, status: 'conversion_ready',
+          phases: { lindymode_validation: 'completed', ooda_decision: 'completed', redteam_seed_check: 'completed' } }
+      ]
+    })
+  }));
+  await page.goto('/control_room.html');
+  const section = page.getByTestId('seed-validation-section');
+  await expect(section).toContainText('Historical seed checks only');
+  await expect(section.locator('#seedReceiptCount')).toHaveText('3 observed receipts');
+  const titles = section.locator('.row-title');
+  await expect(titles.nth(0)).toHaveText('unknown');
+  await expect(titles.nth(0)).not.toHaveClass(/green/);
+  await expect(titles.nth(1)).toHaveClass(/red/);
+  await expect(section).toContainText('OODA: not run · Redteam: not run');
+  await expect(titles.nth(2)).toHaveText('Conversion-ready at observation');
+});
