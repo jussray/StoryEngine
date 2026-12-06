@@ -96,18 +96,21 @@ function pageOrChapterBeats(chapters) {
   }));
 }
 
-function validateLindymodeSeed(profile, chapters, text) {
+function validateLindymodeSeed(profile, chapters) {
   const findings = [];
   const childProfile = profile?.instructions?.children_book_profile || null;
-  const audienceFit = evaluateAudienceFit(text, profile?.audience);
+  const manuscript = chapters.map(chapter => String(chapter.content ?? chapter.text ?? '').trim()).join('\n\n');
+  const audienceFit = evaluateAudienceFit(manuscript, profile?.audience);
   const genomeSignals = {
     source_unit_count: chapters.length,
-    total_words: text.split(/\s+/).filter(Boolean).length,
+    total_words: manuscript.split(/\s+/).filter(Boolean).length,
     audience: profile?.audience || null,
     medium: profile?.medium || null,
     child_profile_active: Boolean(childProfile)
   };
 
+  const emptyUnits = chapters.filter(chapter => !String(chapter.content ?? chapter.text ?? '').trim());
+  if (emptyUnits.length) findings.push({ severity: 'critical', code: 'seed_empty_source_units', message: `${emptyUnits.length} source story unit(s) have no manuscript content.` });
   if (!chapters.length) findings.push({ severity: 'critical', code: 'seed_no_source_units', message: 'A seed needs at least one completed source story unit.' });
   if (!profile) findings.push({ severity: 'critical', code: 'seed_missing_creative_profile', message: 'Seed cannot be validated without a Creative Profile.' });
   if (childProfile && chapters.length < 1) findings.push({ severity: 'critical', code: 'seed_children_book_incomplete', message: 'Children’s-book seed needs story units before conversion.' });
@@ -118,6 +121,7 @@ function validateLindymodeSeed(profile, chapters, text) {
 
   return {
     stage: 'lindymode_validation',
+    status: findings.some(finding => finding.severity === 'critical') ? 'blocked' : 'completed',
     passed: !findings.some(finding => finding.severity === 'critical'),
     preset: childProfile || profile?.instructions || null,
     findings,
@@ -127,12 +131,13 @@ function validateLindymodeSeed(profile, chapters, text) {
 }
 
 function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
+  if (!lindymodeValidation.passed) return { stage: 'ooda_decision', status: 'not_run', passed: false, decision_id: null, action: null, readiness: null, confidence_score: null, reasons: [], blockers: [], reason: 'lindymode_seed_validation_failed' };
   const decision = persistDecision(db, evaluateWorkspace(db, workspaceId));
   const blockers = [];
-  if (!lindymodeValidation.passed) blockers.push('lindymode_seed_validation_failed');
   if (decision.action === 'BLOCK') blockers.push('ooda_blocked_source_seed');
   return {
     stage: 'ooda_decision',
+    status: blockers.length ? 'blocked' : 'completed',
     passed: blockers.length === 0,
     decision_id: decision.decision_id,
     action: decision.action,
@@ -146,11 +151,8 @@ function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
 function redteamSeedCheck(blueprintDraft, lindymodeValidation, oodaDecision) {
   const findings = [];
   const childProfile = blueprintDraft.developmental_profile;
-  if (!lindymodeValidation.passed) {
-    findings.push({ severity: 'critical', code: 'redteam_lindymode_seed_failed', message: 'Do not unlock conversions until Lindymode validates the source against its preset.' });
-  }
-  if (!oodaDecision.passed) {
-    findings.push({ severity: 'critical', code: 'redteam_ooda_seed_blocked', message: 'OODA did not clear this source as a safe seed.' });
+  if (!lindymodeValidation.passed || !oodaDecision.passed) {
+    return { stage: 'redteam_seed_check', status: 'not_run', passed: false, findings: [], challenged_at: null, reason: !lindymodeValidation.passed ? 'lindymode_seed_validation_failed' : 'ooda_seed_blocked' };
   }
   if (!blueprintDraft.beats?.length) {
     findings.push({ severity: 'critical', code: 'redteam_no_adaptation_beats', message: 'Seed has no beat map to continue from.' });
@@ -163,6 +165,7 @@ function redteamSeedCheck(blueprintDraft, lindymodeValidation, oodaDecision) {
   }
   return {
     stage: 'redteam_seed_check',
+    status: findings.some(finding => finding.severity === 'critical') ? 'blocked' : 'completed',
     passed: !findings.some(finding => finding.severity === 'critical'),
     findings,
     challenged_at: Date.now()
@@ -222,7 +225,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
   const profile = creativeProfileContext(db, sourceWorkspaceId);
   const genome = getStoryGenome(db, sourceWorkspaceId) || buildStoryGenome(db, sourceWorkspaceId);
   const fullText = sourceText(chapters);
-  const lindymodeValidation = validateLindymodeSeed(profile, chapters, fullText);
+  const lindymodeValidation = validateLindymodeSeed(profile, chapters);
   const childProfile = profile?.instructions?.children_book_profile || getChildrenBookProfile(profile?.audience, profile?.medium);
   const now = Date.now();
   const existing = db.prepare('SELECT blueprint_id FROM story_blueprints WHERE source_workspace_id=?').get(sourceWorkspaceId);
