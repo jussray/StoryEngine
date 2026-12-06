@@ -11,6 +11,13 @@ export function classifyCompareStatus(status) {
   if (status === 'behind' || status === 'diverged') return 'STALE_BASE';
   return 'BLOCKED_UNKNOWN_COMPARE';
 }
+export function classifyUpdateBranchRejection(payload, previousHead, currentHead) {
+  if (previousHead && currentHead && previousHead !== currentHead) return 'BLOCKED_HEAD_MOVED';
+  const message = typeof payload?.message === 'string' ? payload.message : '';
+  if (/repository rule violations found|cannot update this protected ref|this branch must not contain merge commits|missing successful active production deployment|changes must be made through a pull request|waiting for code scanning results/i.test(message)) return 'BLOCKED_REPOSITORY_RULES';
+  if (/merge conflict between base and head|merge conflicts?/i.test(message)) return 'BLOCKED_MERGE_CONFLICT';
+  return 'BLOCKED_UPDATE_REJECTED';
+}
 export function assertExpectedHead(expected, actual) {
   if (!expected || expected !== actual) throw new Error(`HEAD_MOVED: expected ${expected || '<missing>'}, live ${actual || '<missing>'}`);
   return true;
@@ -136,8 +143,9 @@ async function updateOnePull(repo, number, rootBaseRef) {
     pr = await getPull(repo, number);
     status = sameRepositoryPull(pr, repo) ? await compare(repo, pr.base.sha, pr.head.sha) : 'fork';
     if (isCurrentCompareStatus(status)) return updateOnePull(repo, number, rootBaseRef);
-    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, 'BLOCKED_CONFLICT_OR_RACE', 'BLOCKED'));
-    return { number, state: 'BLOCKED_CONFLICT_OR_RACE', headRef: pr.head.ref, headSha: pr.head.sha, metadata, providerMessage: update.payload?.message || null };
+    const rejectionState = classifyUpdateBranchRejection(update.payload, before, pr.head.sha);
+    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, rejectionState, 'BLOCKED'));
+    return { number, state: metadata.blocked ? 'BLOCKED_METADATA' : rejectionState, headRef: pr.head.ref, headSha: pr.head.sha, metadata, providerStatus: update.status };
   }
 
   for (let attempt = 0; attempt < 15; attempt += 1) {
