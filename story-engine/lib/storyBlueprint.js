@@ -329,6 +329,8 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
       lindymode_validated: lindymodeValidation.passed,
       ooda_cleared: oodaDecision.passed,
       redteam_cleared: redteam.passed,
+      phase_statuses: { lindymode_validation: lindymodeValidation.status, ooda_decision: oodaDecision.status, redteam_seed_check: redteam.status },
+      ooda_decision_id: oodaDecision.decision_id,
       continuation_options: blueprint.continuation_options.map(option => option.target_medium)
     }
   });
