@@ -100,6 +100,16 @@ async function github(pathname, { method = 'GET', body, allow = [] } = {}) {
 const getPull = async (repo, n) => (await github(`/repos/${repo}/pulls/${n}`)).payload;
 const branchSha = async (repo, ref) => (await github(`/repos/${repo}/branches/${encodeURIComponent(ref)}`)).payload.commit.sha;
 const compare = async (repo, base, head) => (await github(`/repos/${repo}/compare/${base}...${head}`)).payload.status;
+export async function resolveLiveBaseComparison(repo, pr, readBranch = branchSha, compareHeads = compare) {
+  if (!sameRepositoryPull(pr, repo)) throw new Error('BLOCKED_FORK');
+  const ref = pr.base.ref;
+  if (!ref) throw new Error('LIVE_BASE_REF_REQUIRED');
+  const baseSha = await readBranch(repo, ref);
+  if (!/^[a-f0-9]{40}$/i.test(baseSha || '')) throw new Error('LIVE_BASE_SHA_REQUIRED');
+  const status = await compareHeads(repo, baseSha, pr.head.sha);
+  if (await readBranch(repo, ref) !== baseSha) throw new Error('LIVE_BASE_MOVED');
+  return { baseSha, status };
+}
 async function listOpenPulls(repo) {
   const all = [];
   for (let page = 1; page <= 10; page += 1) {
@@ -117,10 +127,10 @@ async function patchBody(repo, pr, block) {
   await github(`/repos/${repo}/pulls/${pr.number}`, { method: 'PATCH', body: { body: next } });
   return { updated: true, blocked: false };
 }
-function blockFor(repo, pr, rootBaseRef, rootBaseSha, continuityState, proofState) {
+function blockFor(repo, pr, rootBaseRef, rootBaseSha, baseSha, continuityState, proofState) {
   return continuityBlock({
     repository: repo, prNumber: pr.number, rootBaseRef, rootBaseSha,
-    baseRef: pr.base.ref, baseSha: pr.base.sha, headRef: pr.head.ref, headSha: pr.head.sha,
+    baseRef: pr.base.ref, baseSha, headRef: pr.head.ref, headSha: pr.head.sha,
     continuityState, proofState,
   });
 }
@@ -128,12 +138,12 @@ async function updateOnePull(repo, number, rootBaseRef) {
   let pr = await getPull(repo, number);
   const rootBaseSha = await branchSha(repo, rootBaseRef);
   if (!sameRepositoryPull(pr, repo)) {
-    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, 'BLOCKED_FORK', 'BLOCKED'));
+    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, null, 'BLOCKED_FORK', 'BLOCKED'));
     return { number, state: 'BLOCKED_FORK', headRef: pr.head.ref, metadata };
   }
-  let status = await compare(repo, pr.base.sha, pr.head.sha);
+  let { baseSha, status } = await resolveLiveBaseComparison(repo, pr);
   if (isCurrentCompareStatus(status)) {
-    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, 'CURRENT', 'EXACT_HEAD_PROOF_SEPARATE'));
+    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, baseSha, 'CURRENT', 'EXACT_HEAD_PROOF_SEPARATE'));
     return { number, state: metadata.blocked ? 'BLOCKED_METADATA' : 'CURRENT', headRef: pr.head.ref, headSha: pr.head.sha, metadata };
   }
 
@@ -141,23 +151,23 @@ async function updateOnePull(repo, number, rootBaseRef) {
   const update = await github(`/repos/${repo}/pulls/${number}/update-branch`, { method: 'PUT', body: { expected_head_sha: before }, allow: [202, 422] });
   if (update.status === 422) {
     pr = await getPull(repo, number);
-    status = sameRepositoryPull(pr, repo) ? await compare(repo, pr.base.sha, pr.head.sha) : 'fork';
+    ({ baseSha, status } = sameRepositoryPull(pr, repo) ? await resolveLiveBaseComparison(repo, pr) : { baseSha: null, status: 'fork' });
     if (isCurrentCompareStatus(status)) return updateOnePull(repo, number, rootBaseRef);
     const rejectionState = classifyUpdateBranchRejection(update.payload, before, pr.head.sha);
-    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, rejectionState, 'BLOCKED'));
+    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, baseSha, rejectionState, 'BLOCKED'));
     return { number, state: metadata.blocked ? 'BLOCKED_METADATA' : rejectionState, headRef: pr.head.ref, headSha: pr.head.sha, metadata, providerStatus: update.status };
   }
 
   for (let attempt = 0; attempt < 15; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     pr = await getPull(repo, number);
-    status = await compare(repo, pr.base.sha, pr.head.sha);
+    ({ baseSha, status } = await resolveLiveBaseComparison(repo, pr));
     if (pr.head.sha !== before && isCurrentCompareStatus(status)) break;
   }
-  status = await compare(repo, pr.base.sha, pr.head.sha);
+  ({ baseSha, status } = await resolveLiveBaseComparison(repo, pr));
   let state = isCurrentCompareStatus(status) ? (pr.head.sha !== before ? 'ROLLED_FORWARD' : 'CURRENT_AFTER_RACE') : 'BLOCKED_UPDATE_TIMEOUT';
   const proofState = state === 'ROLLED_FORWARD' ? 'REVERIFY_REQUIRED' : (state === 'CURRENT_AFTER_RACE' ? 'EXACT_HEAD_PROOF_SEPARATE' : 'BLOCKED');
-  const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, state, proofState));
+  const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, baseSha, state, proofState));
   if (metadata.blocked) state = 'BLOCKED_METADATA';
   return { number, state, headRef: pr.head.ref, headBefore: before, headSha: pr.head.sha, metadata };
 }
@@ -171,16 +181,16 @@ export async function auditMode() {
     writeReceipt({ schema: SCHEMA, mode: 'audit', repository: repo, prNumber, state: 'BLOCKED_FORK', authorizesMerge: false, authorizesDeploy: false });
     throw new Error('BLOCKED_FORK');
   }
-  const status = await compare(repo, pr.base.sha, pr.head.sha), state = classifyCompareStatus(status);
+  const { baseSha, status } = await resolveLiveBaseComparison(repo, pr), state = classifyCompareStatus(status);
   const receipt = {
     schema: SCHEMA, mode: 'audit', repository: repo, prNumber,
     rootBaseRef, rootBaseSha: await branchSha(repo, rootBaseRef),
-    baseRef: pr.base.ref, baseSha: pr.base.sha, headRef: pr.head.ref, headSha: pr.head.sha,
+    baseRef: pr.base.ref, baseSha, headRef: pr.head.ref, headSha: pr.head.sha,
     compareStatus: status, state, proofSubjectSha: pr.head.sha,
     predecessorProofExpiresOnHeadMove: true, authorizesMerge: false, authorizesDeploy: false,
   };
   writeReceipt(receipt);
-  if (state !== 'CURRENT') throw new Error(`${state}: ${pr.base.sha} is not an ancestor of ${pr.head.sha}`);
+  if (state !== 'CURRENT') throw new Error(`${state}: ${baseSha} is not an ancestor of ${pr.head.sha}`);
   console.log(JSON.stringify(receipt));
 }
 
@@ -188,8 +198,9 @@ export async function metadataMode() {
   const repo = env('GITHUB_REPOSITORY'), prNumber = Number(env('PR_NUMBER')), rootBaseRef = env('ROOT_BASE_REF', 'main');
   if (!repo || !prNumber) throw new Error('METADATA_INPUT_REQUIRED');
   const pr = await getPull(repo, prNumber), rootBaseSha = await branchSha(repo, rootBaseRef);
-  const state = sameRepositoryPull(pr, repo) ? classifyCompareStatus(await compare(repo, pr.base.sha, pr.head.sha)) : 'BLOCKED_FORK';
-  const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, state, state === 'CURRENT' ? 'EXACT_HEAD_PROOF_SEPARATE' : 'REVERIFY_OR_ROLLOVER_REQUIRED'));
+  const observed = sameRepositoryPull(pr, repo) ? await resolveLiveBaseComparison(repo, pr) : null;
+  const state = observed ? classifyCompareStatus(observed.status) : 'BLOCKED_FORK';
+  const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, observed?.baseSha ?? null, state, state === 'CURRENT' ? 'EXACT_HEAD_PROOF_SEPARATE' : 'REVERIFY_OR_ROLLOVER_REQUIRED'));
   const receipt = { schema: SCHEMA, mode: 'metadata', repository: repo, prNumber, state, metadata, authorizesMerge: false, authorizesDeploy: false };
   writeReceipt(receipt);
   if (metadata.blocked) throw new Error(`METADATA_BLOCKED: ${metadata.reason}`);
