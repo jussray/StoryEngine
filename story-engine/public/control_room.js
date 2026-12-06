@@ -126,8 +126,26 @@ function renderConfidence(data){
   $('confidenceChart').innerHTML=values.length?values.map(v=>`<div class="chart-bar" title="${v}%" style="height:${Math.max(4,Math.min(100,v))}%"></div>`).join(''):'<div class="empty">No trend data.</div>';
 }
 
+function renderSeedReceipts(data){
+  const rows=Array.isArray(data.seed_validation_receipts)?data.seed_validation_receipts:[];
+  $('seedReceiptCount').textContent=rows.length+' observed receipt'+(rows.length===1?'':'s');
+  const target=$('seedReceipts');
+  target.replaceChildren();
+  if(!rows.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='No observed seed evidence.';target.append(empty);return;}
+  const labels={lindymode_validation:'Lindymode',ooda_decision:'OODA',redteam_seed_check:'Redteam'};
+  for(const receipt of rows){
+    const row=document.createElement('div');row.className='row';
+    const title=document.createElement('div');title.className='row-title '+(receipt.status==='conversion_ready'?'green':statusClass(receipt.status));
+    title.textContent=receipt.status==='conversion_ready'?'Conversion-ready at observation':String(receipt.status||'unknown').replaceAll('_',' ');
+    const phase=document.createElement('div');phase.className='row-meta';
+    phase.textContent=Object.entries(labels).map(([key,label])=>label+': '+String(receipt.phases?.[key]||'unknown').replaceAll('_',' ')).join(' · ');
+    const meta=document.createElement('div');meta.className='row-meta';meta.textContent=String(receipt.workspace_id)+' · '+new Date(receipt.observed_at).toLocaleString();
+    row.append(title,phase,meta);target.append(row);
+  }
+}
+
 function render(data){
-  renderStats(data); renderBrain(data); renderOperator(data); renderAlerts(data); renderIncidents(data); renderPipeline(data); renderWorkspaces(data); renderLessons(data); renderConfidence(data);
+  renderStats(data); renderBrain(data); renderSeedReceipts(data); renderOperator(data); renderAlerts(data); renderIncidents(data); renderPipeline(data); renderWorkspaces(data); renderLessons(data); renderConfidence(data);
   $('updated').textContent=`Updated ${new Date(data.control_room_generated_at||data.generated_at).toLocaleString()}`;
 }
 
