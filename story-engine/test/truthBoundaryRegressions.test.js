@@ -289,3 +289,24 @@ test('pre-upgrade context fingerprints remain idempotent after comparability upg
     db.close();
   }
 });
+
+test('wildcard administrators cannot access unanchored or cross-tenant workspaces', () => {
+  const db = createDb();
+  try {
+    const ownWorkspace = Story.create(db, {
+      title: 'Owned tenant story', tenant_id: 'tenant-a', actor_id: 'creator-a', role: 'creator'
+    });
+    const foreignWorkspace = Story.create(db, {
+      title: 'Foreign tenant story', tenant_id: 'tenant-b', actor_id: 'creator-b', role: 'creator'
+    });
+    const administrator = {
+      tenant_id: 'tenant-a', actor_id: 'admin-a', role: 'administrator', workspace_ids: ['*']
+    };
+
+    assert.equal(assertWorkspaceAccess({ db, auth: administrator }, ownWorkspace), true);
+    assert.equal(assertWorkspaceAccess({ db, auth: administrator }, foreignWorkspace), false);
+    assert.equal(assertWorkspaceAccess({ db, auth: administrator }, 'workspace-not-created'), false);
+  } finally {
+    db.close();
+  }
+});
