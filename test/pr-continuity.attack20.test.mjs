@@ -6,6 +6,7 @@ import {
   SCHEMA,
   isCurrentCompareStatus,
   classifyCompareStatus,
+  classifyRolloverRejection,
   assertExpectedHead,
   replaceManagedBlock,
   continuityBlock,
@@ -54,3 +55,11 @@ test('AT18 stacked dependency graph rolls parent before child', () => assert.dee
 test('AT19 unrelated stack is excluded', () => assert.deepEqual(collectRolloverOrder([pr(10, 'other', 'child')]), []));
 test('AT20 cyclic malformed stack terminates once per pull', () => assert.deepEqual(collectRolloverOrder([pr(1, 'main', 'a'), pr(2, 'a', 'main')]), [1, 2]));
 test('schema remains stable', () => assert.equal(SCHEMA, 'juss/pr-continuity@v1'));
+
+test('provider rule rejection is distinct from merge conflict and stale-head race', () => {
+  assert.equal(classifyRolloverRejection('Repository rule violations found\nCannot update this protected ref.\nThis branch must not contain merge commits.'), 'BLOCKED_REPOSITORY_RULES');
+  assert.equal(classifyRolloverRejection('merge conflict between base and head'), 'BLOCKED_MERGE_CONFLICT');
+  assert.equal(classifyRolloverRejection('Expected head sha did not match'), 'BLOCKED_HEAD_RACE');
+  assert.equal(classifyRolloverRejection('Validation Failed'), 'BLOCKED_UNKNOWN_UPDATE_REJECTION');
+  assert.equal(classifyRolloverRejection(null), 'BLOCKED_UNKNOWN_UPDATE_REJECTION');
+});
