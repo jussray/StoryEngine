@@ -175,7 +175,13 @@ function sameWorkspaceSet(left = [], right = []) {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
+export function publicAccountLocalPreviewEnabled() {
+  return ['development', 'test'].includes(process.env.NODE_ENV)
+    && process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW === 'true';
+}
+
 function scopedCredentialStillAuthorizes(session) {
+  if (session.credential_type === 'public_account_local_preview') return publicAccountLocalPreviewEnabled();
   if (session.credential_type !== 'scoped_api_key') return true;
   if (!session.credential_fingerprint) return false;
 
@@ -239,8 +245,10 @@ export function issueSession(identity) {
   if (!sessionDb && process.env.NODE_ENV === 'production') {
     throw new Error('Production session persistence is not configured.');
   }
+  const isLocalPreview = identity.type === 'public_account_local_preview';
+  if (isLocalPreview && !publicAccountLocalPreviewEnabled()) throw new Error('Local account preview is disabled.');
   const token = randomBytes(32).toString('base64url');
-  const ttlMs = sessionTtlMs();
+  const ttlMs = isLocalPreview ? Math.min(sessionTtlMs(), 15 * 60_000) : sessionTtlMs();
   const now = Date.now();
   const record = {
     session_id: `session_${randomUUID()}`,
@@ -309,6 +317,13 @@ export function requireAuth(req, res, next) {
     return json(res, 503, { error: 'auth_registry_invalid', message: error.message, request_id: req.request_id });
   }
   if (!identity) return json(res, 401, { error: 'unauthorized', request_id: req.request_id });
+  if (identity.credential_type === 'public_account_local_preview') {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (!(req.method === 'GET' && pathname === '/api/auth/me') &&
+        !(req.method === 'POST' && pathname === '/api/auth/logout')) {
+      return json(res, 403, { error: 'local_account_preview_only', request_id: req.request_id });
+    }
+  }
 
   req.auth = identity;
   return next();
