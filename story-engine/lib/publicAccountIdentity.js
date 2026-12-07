@@ -12,8 +12,7 @@ export function resolvePublicAuthTarget(env = process.env) {
   return {origin, key};
 }
 
-export async function verifyPublicAccount(accessToken, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
-  const target = resolvePublicAuthTarget(env);
+async function readConfirmedUser(accessToken, target, fetchImpl) {
   if (!target || typeof accessToken !== 'string' || !accessToken || accessToken.length > 8192 || /\s/.test(accessToken)) return null;
   try {
     const response = await fetchImpl(target.origin + '/auth/v1/user', {
@@ -27,10 +26,46 @@ export async function verifyPublicAccount(accessToken, {env = process.env, fetch
     if (!user || typeof user.id !== 'string' || !UUID.test(user.id) ||
         user.is_anonymous !== false || typeof user.email_confirmed_at !== 'string' ||
         !Number.isFinite(Date.parse(user.email_confirmed_at))) return null;
-    const identity = 'supabase:' + user.id.toLowerCase();
-    return {actor_id: identity, tenant_id: identity, role:'creator', principal_type:'human', workspace_ids:[]};
+    return user;
   } catch {
     // Provider details, access tokens and personal information must not enter logs.
+    return null;
+  }
+}
+
+function creatorIdentity(user) {
+  const identity = 'supabase:' + user.id.toLowerCase();
+  return {actor_id: identity, tenant_id: identity, role:'creator', principal_type:'human', workspace_ids:[]};
+}
+
+export async function verifyPublicAccount(accessToken, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
+  const user = await readConfirmedUser(accessToken, resolvePublicAuthTarget(env), fetchImpl);
+  return user ? creatorIdentity(user) : null;
+}
+
+// Server-only password exchange. Session issuance, request limits, and MFA are
+// separate route responsibilities; this adapter never returns provider tokens.
+export async function authenticatePublicAccountPassword(email, password, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
+  const target = resolvePublicAuthTarget(env);
+  if (!target || typeof email !== 'string' || typeof password !== 'string') return null;
+  const address = email.trim();
+  if (address.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(address) || !password || Buffer.byteLength(password, 'utf8') > 1024) return null;
+  try {
+    const response = await fetchImpl(target.origin + '/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      headers: {apikey: target.key, 'Content-Type': 'application/json', Accept: 'application/json'},
+      body: JSON.stringify({email: address, password}),
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) return null;
+    const issued = await response.json();
+    const user = await readConfirmedUser(issued?.access_token, target, fetchImpl);
+    // Do not exchange a password-only login for a local identity if the
+    // provider reports additional factors; that requires a separate flow.
+    if (!user || (user.factors !== undefined && (!Array.isArray(user.factors) || user.factors.length !== 0))) return null;
+    return creatorIdentity(user);
+  } catch {
     return null;
   }
 }
