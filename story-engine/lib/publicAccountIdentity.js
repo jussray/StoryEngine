@@ -1,3 +1,5 @@
+import { randomBytes, createHash } from 'node:crypto';
+
 // Server-only account identity adapter. Never accepts caller-supplied roles or tenant claims.
 const PROJECT_REF = 'tarnmxcjpvaxapnjnesf';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -68,4 +70,24 @@ export async function authenticatePublicAccountPassword(email, password, {env = 
   } catch {
     return null;
   }
+}
+
+// Transport preparation only: the caller must bind the verifier to an
+// expiring server-side transaction and complete the verified callback before
+// exposing either flow. Never log the request body or verifier.
+export function preparePublicAccountEmailRequest(flow, input, {env = process.env} = {}) {
+  const target = resolvePublicAuthTarget(env);
+  if (!target || !['signup','recovery'].includes(flow) || typeof input?.email !== 'string') return null;
+  const email = input.email.trim();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  if (flow === 'signup' && (typeof input.password !== 'string' || !input.password || Buffer.byteLength(input.password, 'utf8') > 1024)) return null;
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const url = new URL(flow === 'signup' ? '/auth/v1/signup' : '/auth/v1/recover', target.origin);
+  url.searchParams.set('redirect_to', flow === 'signup'
+    ? 'https://storyengine.jussco.company/auth/confirm'
+    : 'https://storyengine.jussco.company/auth/reset');
+  const body = {email, code_challenge:challenge, code_challenge_method:'s256'};
+  if (flow === 'signup') body.password = input.password;
+  return {url:url.toString(),body,verifier};
 }
