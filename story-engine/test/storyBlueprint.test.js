@@ -245,3 +245,71 @@ test('conversion rejects a Blueprint whose source Genome declares another worksp
 
   db.close();
 });
+
+
+test('title-only and partially empty manuscripts stop at Lindymode before OODA or Redteam', () => {
+  for (const partial of [false, true]) {
+    const db = createDb();
+    try {
+      const workspaceId = Story.create(db, { title: 'Incomplete manuscript', genre: 'educational', pitch: 'A story about plants.', ...TEST_IDENTITY });
+      upsertCreativeProfile(db, workspaceId, {
+        story_vision: 'A story about plants.', story_kind: 'educational', emotional_effect: 'wonder',
+        medium: 'book', audience: 'adult', goal: 'entertain_and_teach'
+      });
+      if (partial) Chapter.create(db, workspaceId, { title: 'One', content: 'A real manuscript.', position: 0 });
+      Chapter.create(db, workspaceId, { title: 'A title is not manuscript content', content: '   ', position: 1 });
+      const blueprint = buildStoryBlueprint(db, workspaceId);
+      const gate = blueprint.blueprint.seed_gate;
+      assert.equal(gate.status, 'blocked_lindymode');
+      assert.equal(gate.lindymode_validation.status, 'blocked');
+      assert.ok(gate.lindymode_validation.findings.some(finding => finding.code === 'seed_empty_source_units'));
+      assert.equal(gate.ooda_decision.status, 'not_run');
+      assert.equal(gate.ooda_decision.decision_id, null);
+      assert.equal(gate.redteam_seed_check.status, 'not_run');
+      assert.equal(gate.redteam_seed_check.challenged_at, null);
+      const receipt = db.prepare("SELECT payload FROM events WHERE workspace_id=? AND event_type='story_blueprint.seed_gate_completed' ORDER BY id DESC LIMIT 1").get(workspaceId);
+      const event = JSON.parse(receipt.payload);
+      assert.deepEqual(event.phase_statuses, { lindymode_validation: 'blocked', ooda_decision: 'not_run', redteam_seed_check: 'not_run' });
+      assert.equal(event.ooda_decision_id, null);
+      assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
+      const before = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+      assert.throws(() => convertBlueprint(db, workspaceId, 'youtube_short'), /Seed is not conversion-ready/i);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories').get().count, before);
+      assert.equal(listBlueprintConversions(db, blueprint.blueprint_id).length, 0);
+    } finally {
+      db.close();
+    }
+  }
+});
+
+
+test('cached seed without consistent observed phase receipts cannot unlock any continuation until rebuilt', () => {
+  for (const corrupt of [
+    gate => { delete gate.lindymode_validation.status; },
+    gate => { gate.ooda_decision.passed = false; },
+    gate => { gate.redteam_seed_check.status = 'not_run'; }
+  ]) {
+    const db = createDb();
+    try {
+      const workspaceId = createValidatedBook(db);
+      const initial = buildStoryBlueprint(db, workspaceId);
+      assert.equal(initial.validation.passed, true);
+      const stored = db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?').get(initial.blueprint_id);
+      const old = JSON.parse(stored.blueprint_json);
+      corrupt(old.seed_gate);
+      db.prepare('UPDATE story_blueprints SET blueprint_json=? WHERE blueprint_id=?').run(JSON.stringify(old), initial.blueprint_id);
+      const options = getBlueprintContinuationOptions(db, workspaceId);
+      assert.equal(options.seed_gate.status, 'requires_revalidation');
+      assert.equal(options.seed_gate.conversion_ready, false);
+      assert.deepEqual(options.options, []);
+      const count = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+      assert.throws(() => convertBlueprint(db, workspaceId, 'youtube_short'), /Seed is not conversion-ready/);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories').get().count, count);
+      assert.equal(listBlueprintConversions(db, initial.blueprint_id).length, 0);
+      assert.equal(db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?').get(initial.blueprint_id).blueprint_json, JSON.stringify(old));
+      const rebuilt = buildStoryBlueprint(db, workspaceId);
+      assert.equal(rebuilt.validation.passed, true);
+      assert.ok(getBlueprintContinuationOptions(db, workspaceId).options.length > 0);
+    } finally { db.close(); }
+  }
+});
