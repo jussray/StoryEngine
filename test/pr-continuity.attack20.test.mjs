@@ -6,6 +6,8 @@ import {
   SCHEMA,
   isCurrentCompareStatus,
   classifyCompareStatus,
+  classifyUpdateBranchRejection,
+  resolveLiveBaseComparison,
   assertExpectedHead,
   replaceManagedBlock,
   continuityBlock,
@@ -54,3 +56,31 @@ test('AT18 stacked dependency graph rolls parent before child', () => assert.dee
 test('AT19 unrelated stack is excluded', () => assert.deepEqual(collectRolloverOrder([pr(10, 'other', 'child')]), []));
 test('AT20 cyclic malformed stack terminates once per pull', () => assert.deepEqual(collectRolloverOrder([pr(1, 'main', 'a'), pr(2, 'a', 'main')]), [1, 2]));
 test('schema remains stable', () => assert.equal(SCHEMA, 'juss/pr-continuity@v1'));
+
+test("update-branch rejection: repository rules", () => assert.equal(classifyUpdateBranchRejection({"message":"Repository rule violations found\nCannot update this protected ref."}, "a", "a"), "BLOCKED_REPOSITORY_RULES"));
+test("update-branch rejection: linear history", () => assert.equal(classifyUpdateBranchRejection({"message":"This branch must not contain merge commits."}, "a", "a"), "BLOCKED_REPOSITORY_RULES"));
+test("update-branch rejection: conflict", () => assert.equal(classifyUpdateBranchRejection({"message":"merge conflict between base and head"}, "a", "a"), "BLOCKED_MERGE_CONFLICT"));
+test("update-branch rejection: head moved", () => assert.equal(classifyUpdateBranchRejection({"message":"merge conflict between base and head"}, "a", "b"), "BLOCKED_HEAD_MOVED"));
+test("update-branch rejection: unknown", () => assert.equal(classifyUpdateBranchRejection({"message":"unrecognized validation failure"}, "a", "a"), "BLOCKED_UPDATE_REJECTED"));
+test("update-branch rejection: missing body", () => assert.equal(classifyUpdateBranchRejection(null, "a", "a"), "BLOCKED_UPDATE_REJECTED"));
+test("update-branch rejection: unknown provider text", () => assert.equal(classifyUpdateBranchRejection({"message":"reflected secret-like example"}, "a", "a"), "BLOCKED_UPDATE_REJECTED"));
+
+test('live target branch, not cached PR base, determines ancestry', async () => {
+  const snapshot = 'a'.repeat(40), live = 'b'.repeat(40), head = 'c'.repeat(40);
+  const candidate = { ...pr(1, 'main', 'feature'), base: { ...pr(1, 'main', 'feature').base, sha: snapshot }, head: { ...pr(1, 'main', 'feature').head, sha: head } };
+  const observed = await resolveLiveBaseComparison(repo, candidate, async (r, ref) => {
+    assert.equal(r, repo); assert.equal(ref, 'main'); return live;
+  }, async (r, base, subject) => {
+    assert.equal(base, live); assert.equal(subject, head); return 'diverged';
+  });
+  assert.deepEqual(observed, { baseSha: live, status: 'diverged' });
+});
+test('base movement during comparison invalidates the observation', async () => {
+  const candidate = { ...pr(1, 'main', 'feature'), head: { ...pr(1, 'main', 'feature').head, sha: 'c'.repeat(40) } };
+  let reads = 0;
+  await assert.rejects(resolveLiveBaseComparison(repo, candidate, async () => ++reads === 1 ? 'a'.repeat(40) : 'b'.repeat(40), async () => 'ahead'), /LIVE_BASE_MOVED/);
+});
+test('missing live base fails before compare rather than trusting snapshot', async () => {
+  const candidate = pr(1, 'main', 'feature');
+  await assert.rejects(resolveLiveBaseComparison(repo, candidate, async () => null, async () => assert.fail('compare must not run')), /LIVE_BASE_SHA_REQUIRED/);
+});
