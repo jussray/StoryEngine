@@ -1,6 +1,6 @@
 // lib/campaignStudio.js
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import './sqliteTransaction.js';
 import { buildStoryBlueprint, getStoryBlueprint } from './storyBlueprint.js';
 import { getProductionPack } from './ipStudio.js';
@@ -48,6 +48,21 @@ function ensureSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_campaign_clips_campaign ON campaign_clips(campaign_id, platform);
     CREATE INDEX IF NOT EXISTS idx_campaign_clips_source ON campaign_clips(source_workspace_id, created_at DESC);
   `);
+}
+
+function sourceHash(value) {
+  return `sha256:${createHash('sha256').update(String(value ?? '')).digest('hex')}`;
+}
+
+function reduceSourceBeat(beat, index) {
+  const position = Number.isInteger(beat.source_position) ? beat.source_position : index + 1;
+  const title = String(beat.source_title || `Story unit ${position}`).slice(0, 160);
+  const sourceMaterial = beat.source_excerpt || beat.action || beat.description || '';
+  return {
+    source_position: position,
+    source_title: title,
+    source_hash: sourceHash(sourceMaterial)
+  };
 }
 
 function parseJson(value, fallback) {
@@ -138,7 +153,7 @@ function clipConcepts(platform, blueprint, versionLabel, sourceBeats) {
       hook: `This story started as ${blueprint.title}.`,
       middle: `Now experience the ${versionLabel}.`,
       payoff: `The same validated world—continued in a new form.`,
-      source_anchor: firstBeat.source_excerpt || firstBeat.action || blueprint.pitch || ''
+      source_anchor: { source_position: firstBeat.source_position || null, source_hash: firstBeat.source_hash || null }
     },
     {
       clip_type: 'character_intro',
@@ -150,9 +165,9 @@ function clipConcepts(platform, blueprint, versionLabel, sourceBeats) {
     {
       clip_type: 'story_moment',
       hook: 'One moment changes everything.',
-      middle: firstBeat.source_excerpt || firstBeat.action || blueprint.pitch || '',
+      middle: 'Select a source-faithful moment from the referenced source unit; do not copy manuscript text into campaign metadata.',
       payoff: `See the full ${versionLabel}.`,
-      source_anchor: firstBeat.source_title || blueprint.title
+      source_anchor: { source_position: firstBeat.source_position || null, source_hash: firstBeat.source_hash || null }
     }
   ];
 
@@ -169,7 +184,7 @@ function clipConcepts(platform, blueprint, versionLabel, sourceBeats) {
     common.push({
       clip_type: 'story_context',
       hook: `Here is why ${blueprint.title} matters.`,
-      middle: blueprint.pitch || 'Explain the emotional promise in one clear sentence.',
+      middle: 'Explain the validated emotional promise in one clear sentence without reproducing source text.',
       payoff: `Watch or share the ${versionLabel}.`,
       source_anchor: blueprint.emotional_effect
     });
@@ -180,7 +195,7 @@ function clipConcepts(platform, blueprint, versionLabel, sourceBeats) {
       hook: 'The story in under one minute.',
       middle: 'Use three escalating source-faithful beats.',
       payoff: `Continue with the complete ${versionLabel}.`,
-      source_anchor: sourceBeats.map(item => item.source_title || item.purpose || item.action).filter(Boolean)
+      source_anchor: sourceBeats.map(item => ({ source_position: item.source_position, source_hash: item.source_hash }))
     });
   }
   if (platform === 'tiktok') {
@@ -220,9 +235,10 @@ function platformCopy(platform, blueprint, versionLabel) {
   return base[platform];
 }
 
-function buildPlatformVersion(platform, blueprint, productionPack, campaignId, sourceVersion) {
+function buildPlatformVersion(platform, blueprint, productionPack, campaignId, sourceVersion, sourceBeats) {
   const guideline = guidelineFor(platform);
-  const sourceBeats = selectSourceBeats(blueprint, productionPack);
+  const sourceMetadata = sourceBeats.map(reduceSourceBeat);
+  const sourceHashValue = sourceHash(JSON.stringify(sourceMetadata));
   const versionLabel = productionPack ? `${productionPack.target_medium} version` : `${blueprint.source_medium} version`;
   const platformVersion = `${sourceVersion}:${platform}:v1`;
   const concepts = clipConcepts(platform, blueprint, versionLabel, sourceBeats);
@@ -236,13 +252,14 @@ function buildPlatformVersion(platform, blueprint, productionPack, campaignId, s
       blueprint_id: blueprint.blueprint_id,
       production_pack_id: productionPack?.pack_id || null,
       source_version: sourceVersion,
+      source_hash: sourceHashValue,
       platform_version: platformVersion
     },
     guideline,
     render_plan: {
       own_platform_render: true,
       reuse_policy: 'source ideas may be shared, but timing, edit, captions, copy, cover, and CTA must be rendered separately for this platform',
-      source_beats: sourceBeats,
+      source_beats: sourceMetadata,
       concepts,
       caption_style: blueprint.developmental_profile ? 'simple, warm, readable, parent-safe' : 'clear, audience-matched, mobile-first',
       call_to_action: `Experience ${blueprint.title} as the ${versionLabel}.`
@@ -259,7 +276,10 @@ function buildPlatformVersion(platform, blueprint, productionPack, campaignId, s
 
 function buildCampaign(blueprint, productionPack, platforms, input, campaignId) {
   const sourceVersion = productionPack?.source_version || `${blueprint.source_medium}:seed`;
-  const platformVersions = platforms.map(platform => buildPlatformVersion(platform, blueprint, productionPack, campaignId, sourceVersion));
+  const sourceBeats = selectSourceBeats(blueprint, productionPack);
+  const sourceMetadata = sourceBeats.map(reduceSourceBeat);
+  const sourceHashValue = sourceHash(JSON.stringify(sourceMetadata));
+  const platformVersions = platforms.map(platform => buildPlatformVersion(platform, blueprint, productionPack, campaignId, sourceVersion, sourceBeats));
   const versionLabel = productionPack ? `${productionPack.target_medium} version` : `${blueprint.source_medium} version`;
 
   return {
@@ -268,6 +288,7 @@ function buildCampaign(blueprint, productionPack, platforms, input, campaignId) 
       source_workspace_id: blueprint.source_workspace_id,
       production_pack_id: productionPack?.pack_id || null,
       source_version: sourceVersion,
+      source_hash: sourceHashValue,
       source_title: blueprint.title
     },
     campaign_goal: input.goal || 'promote the validated work and each of its versions',
