@@ -306,6 +306,9 @@ test('wildcard administrators cannot access unanchored or cross-tenant workspace
     assert.equal(assertWorkspaceAccess({ db, auth: administrator }, ownWorkspace), true);
     assert.equal(assertWorkspaceAccess({ db, auth: administrator }, foreignWorkspace), false);
     assert.equal(assertWorkspaceAccess({ db, auth: administrator }, 'workspace-not-created'), false);
+
+    const wildcardCreator = { ...administrator, role: 'creator' };
+    assert.equal(assertWorkspaceAccess({ db, auth: wildcardCreator }, 'workspace-not-created'), false);
   } finally {
     db.close();
   }
