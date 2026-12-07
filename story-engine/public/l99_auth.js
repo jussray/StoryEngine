@@ -1,39 +1,106 @@
 (() => {
-  const STORAGE_KEY = 'l99_api_key';
+  const LEGACY_STORAGE_KEY = 'l99_api_key';
+  let sessionPromise = null;
 
-  function readKey() {
-    return sessionStorage.getItem(STORAGE_KEY) || '';
-  }
-
-  function persistKey(value) {
-    const key = String(value || '').trim();
-    if (!key) return '';
-    sessionStorage.setItem(STORAGE_KEY, key);
-    document.cookie = `l99_api_key=${encodeURIComponent(key)}; Path=/; SameSite=Strict`;
-    return key;
-  }
-
-  function ensureKey() {
-    const existing = readKey();
-    if (existing) {
-      persistKey(existing);
-      return existing;
+  function purgeLegacyBootstrapKey() {
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      try { storage.removeItem(LEGACY_STORAGE_KEY); } catch {}
     }
-    const entered = window.prompt('Enter the L99 API key for this session:');
-    return persistKey(entered);
   }
+
+  // Older builds persisted the bootstrap credential in web storage. Purge that
+  // state immediately. New credentials remain in memory only long enough to be
+  // exchanged for the server-issued HttpOnly SameSite session cookie.
+  purgeLegacyBootstrapKey();
 
   const originalFetch = window.fetch.bind(window);
-  window.fetch = (input, init = {}) => {
-    const url = typeof input === 'string' ? input : input?.url || '';
-    const sameOriginApi = url.startsWith('/api/') || url.startsWith(`${window.location.origin}/api/`);
-    if (!sameOriginApi) return originalFetch(input, init);
 
-    const key = ensureKey();
-    const headers = new Headers(init.headers || (typeof input !== 'string' ? input.headers : undefined));
-    if (key && !headers.has('x-api-key')) headers.set('x-api-key', key);
-    return originalFetch(input, { ...init, headers });
+  async function currentSession() {
+    const response = await originalFetch('/api/auth/me', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    if (!response.ok) return null;
+    return response.json().catch(() => null);
+  }
+
+  // A public visitor never receives a native credential prompt.
+  // Only the intentional in-page sign-in flow may exchange an access key.
+  async function establishSession() {
+    const existing = await currentSession();
+    if (existing?.authenticated) {
+      purgeLegacyBootstrapKey();
+      return existing;
+    }
+    const error = new Error('Sign in to continue creating.');
+    error.code = 'AUTH_REQUIRED';
+    throw error;
+  }
+
+  // Public account entry uses an explicit, styled sign-in form rather than
+  // a browser prompt. The key is exchanged for an HttpOnly SameSite cookie
+  // and is never saved in browser storage.
+  async function signInWithAccessKey(entered) {
+    const key = String(entered || '').trim();
+    if (!key) throw new Error('Enter your access key.');
+    try {
+      const response = await originalFetch('/api/auth/session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'x-api-key': key, 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.authenticated) throw new Error('Sign-in failed. Check your access key.');
+      sessionPromise = Promise.resolve(payload);
+      return payload;
+    } finally {
+      purgeLegacyBootstrapKey();
+    }
+  }
+
+  function ensureSession() {
+    if (!sessionPromise) {
+      sessionPromise = establishSession().catch(error => {
+        sessionPromise = null;
+        throw error;
+      });
+    }
+    return sessionPromise;
+  }
+
+  window.L99Auth = {
+    ensureSession,
+    signInWithAccessKey,
+    signInWithKey: signInWithAccessKey,
+    currentSession,
+    async logout() {
+      await originalFetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      }).catch(() => null);
+      sessionPromise = null;
+      purgeLegacyBootstrapKey();
+    }
   };
 
-  ensureKey();
+  window.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input?.url || '';
+    const sameOriginApi = url.startsWith('/api/') || url.startsWith(`${window.location.origin}/api/`);
+    const authBootstrap = url.includes('/api/auth/session') || url.includes('/api/auth/me') || url.includes('/api/auth/logout');
+
+    if (sameOriginApi && !authBootstrap) await ensureSession();
+
+    return originalFetch(input, {
+      ...init,
+      credentials: init.credentials || 'same-origin'
+    });
+  };
+
+  if (!document.querySelector('meta[name="storyengine-manual-auth"]')) {
+    void ensureSession().catch(() => {});
+  }
 })();
