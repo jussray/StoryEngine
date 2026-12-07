@@ -480,9 +480,8 @@ export function assertWorkspaceAccess(req, workspaceId) {
   // there; the real server always attaches req.db before workspace authorization.
   if (!req.db && explicitlyAllowed) return true;
 
-  // Preserve the historical administrator wildcard behavior for not-yet-created
-  // workspace identifiers without letting a scoped credential escape its list.
-  if (wildcard) return identity.role === 'administrator';
+  // A wildcard grants tenant-wide access only to workspaces anchored by a
+  // durable story record or membership. Never authorize an unknown identifier.
   return false;
 }
 
