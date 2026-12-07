@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { authenticatePublicAccountPassword, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
+import { authenticatePublicAccountPassword, preparePublicAccountEmailRequest, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
 
 const ref = 'tarnmxcjpvaxapnjnesf';
 const env = {
@@ -75,5 +75,40 @@ test('password exchange never grants identity for provider rejection, unverified
       opts.method === 'POST' ? Response.json({access_token:'synthetic'}) :
         Response.json({id, email_confirmed_at:'2026-12-07T00:00:00Z', is_anonymous:false, ...extra})
     }), null);
+  }
+});
+
+test('signup and recovery prepare distinct PKCE email requests with fixed StoryEngine callback targets', () => {
+  const signup = preparePublicAccountEmailRequest('signup', {email:' Reader@example.test ', password:'synthetic password'}, {env});
+  const recovery = preparePublicAccountEmailRequest('recovery', {email:'reader@example.test'}, {env});
+  assert.equal(new URL(signup.url).origin, env.SUPABASE_URL);
+  assert.equal(new URL(signup.url).pathname, '/auth/v1/signup');
+  assert.equal(new URL(recovery.url).pathname, '/auth/v1/recover');
+  assert.equal(new URL(signup.url).searchParams.get('redirect_to'), 'https://storyengine.jussco.company/auth/confirm');
+  assert.equal(new URL(recovery.url).searchParams.get('redirect_to'), 'https://storyengine.jussco.company/auth/reset');
+  assert.equal(signup.body.email, 'Reader@example.test');
+  assert.equal(signup.body.code_challenge_method, 's256');
+  assert.match(signup.body.code_challenge, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(signup.verifier, recovery.verifier);
+  assert.notEqual(signup.body.code_challenge, signup.verifier);
+  assert.equal('password' in recovery.body, false);
+  assert.equal('verifier' in signup.body, false);
+  assert.equal(preparePublicAccountEmailRequest('recovery', {email:'bad'}, {env}), null);
+  assert.equal(preparePublicAccountEmailRequest('signup', {email:'reader@example.test',password:''}, {env}), null);
+  assert.equal(preparePublicAccountEmailRequest('recovery', {email:'reader@example.test'}, {env:{}}), null);
+});
+
+test('two confirmed creator accounts never inherit each other’s tenant, role, or workspace grants', async () => {
+  const otherId = '123e4567-e89b-42d3-a456-426614174001';
+  const verify = userId => verifyPublicAccount('synthetic-token', {env, fetchImpl:async()=>Response.json({
+    id:userId,is_anonymous:false,email_confirmed_at:'2026-12-07T00:00:00Z',
+    user_metadata:{tenant_id:'supabase:'+id,role:'administrator',workspace_ids:['*']}
+  })});
+  const [a,b] = await Promise.all([verify(id),verify(otherId)]);
+  assert.notEqual(a.tenant_id,b.tenant_id);
+  assert.notEqual(a.actor_id,b.actor_id);
+  for (const account of [a,b]) {
+    assert.equal(account.role,'creator');
+    assert.deepEqual(account.workspace_ids,[]);
   }
 });
