@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { authenticatePublicAccountPassword, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
 
-const ref = 'abcdefghijklmnopqrst';
+const ref = 'tarnmxcjpvaxapnjnesf';
 const env = {
   STORYENGINE_SUPABASE_PROJECT_REF: ref,
   SUPABASE_URL: `https://${ref}.supabase.co`,
@@ -15,6 +15,9 @@ test('auth configuration fails closed and cannot accept a service key or arbitra
   assert.equal(resolvePublicAuthTarget({...env, SUPABASE_URL: 'https://wrong.example'}), null);
   assert.equal(resolvePublicAuthTarget({...env, STORYENGINE_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_test'}), null);
   assert.equal(resolvePublicAuthTarget(env).origin, env.SUPABASE_URL);
+  for (const otherRef of ['tbsevonvegdnlyjgplmm', 'oojzfmmywbvficgybaxd']) {
+    assert.equal(resolvePublicAuthTarget({...env, STORYENGINE_SUPABASE_PROJECT_REF: otherRef, SUPABASE_URL: `https://${otherRef}.supabase.co`}), null);
+  }
 });
 
 test('verified provider user maps only to an isolated creator identity, ignoring supplied roles', async () => {
