@@ -45,6 +45,24 @@ test('campaign platforms include Facebook Reels and independent platform version
   db.close();
 });
 
+test('campaign persistence stores source hashes, not manuscript excerpts', () => {
+  const { db, workspaceId } = dbWithBook();
+  const pack = buildProductionPack(db, workspaceId, { target_medium: 'animated_short' });
+  const campaign = buildCampaignPack(db, workspaceId, { production_pack_id: pack.pack_id });
+  const persisted = JSON.stringify({
+    campaign: campaign.campaign,
+    clips: campaign.clips.map(item => item.clip)
+  });
+
+  assert.doesNotMatch(persisted, /source_excerpt|Cloud hid while the flowers waited for rain|Cloud rained and the garden grew/);
+  assert.match(campaign.campaign.lineage.source_hash, /^sha256:[a-f0-9]{64}$/);
+  assert.ok(campaign.clips.every(item => /^sha256:[a-f0-9]{64}$/.test(item.clip.lineage.source_hash)));
+  assert.ok(campaign.clips.every(item => item.clip.render_plan.source_beats.every(beat =>
+    /^sha256:[a-f0-9]{64}$/.test(beat.source_hash) && !Object.hasOwn(beat, 'source_excerpt')
+  )));
+  db.close();
+});
+
 test('every visual product receives a source-book and version end credit', () => {
   const { db, workspaceId } = dbWithBook();
   const pack = attachCreditsToProductionPack(buildProductionPack(db, workspaceId, { target_medium: 'movie' }));
