@@ -11,6 +11,13 @@ export function classifyCompareStatus(status) {
   if (status === 'behind' || status === 'diverged') return 'STALE_BASE';
   return 'BLOCKED_UNKNOWN_COMPARE';
 }
+export function classifyRolloverRejection(message) {
+  const text = typeof message === 'string' ? message : '';
+  if (/repository rule violations|protected ref|must not contain merge commits/i.test(text)) return 'BLOCKED_REPOSITORY_RULES';
+  if (/merge conflict between base and head|merge conflict/i.test(text)) return 'BLOCKED_MERGE_CONFLICT';
+  if (/expected head sha.*(?:did not match|mismatch)|head sha.*changed/i.test(text)) return 'BLOCKED_HEAD_RACE';
+  return 'BLOCKED_UNKNOWN_UPDATE_REJECTION';
+}
 export function assertExpectedHead(expected, actual) {
   if (!expected || expected !== actual) throw new Error(`HEAD_MOVED: expected ${expected || '<missing>'}, live ${actual || '<missing>'}`);
   return true;
@@ -136,8 +143,9 @@ async function updateOnePull(repo, number, rootBaseRef) {
     pr = await getPull(repo, number);
     status = sameRepositoryPull(pr, repo) ? await compare(repo, pr.base.sha, pr.head.sha) : 'fork';
     if (isCurrentCompareStatus(status)) return updateOnePull(repo, number, rootBaseRef);
-    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, 'BLOCKED_CONFLICT_OR_RACE', 'BLOCKED'));
-    return { number, state: 'BLOCKED_CONFLICT_OR_RACE', headRef: pr.head.ref, headSha: pr.head.sha, metadata, providerMessage: update.payload?.message || null };
+    const state = classifyRolloverRejection(update.payload?.message);
+    const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, state, 'BLOCKED'));
+    return { number, state, headRef: pr.head.ref, headSha: pr.head.sha, metadata, providerMessage: update.payload?.message || null };
   }
 
   for (let attempt = 0; attempt < 15; attempt += 1) {
