@@ -141,7 +141,17 @@ function guidelineFor(platform) {
 function selectSourceBeats(blueprint, productionPack) {
   const production = productionPack?.pack?.production || {};
   const storyboard = production.storyboard || production.visual_plan || production.adaptation_outline || [];
-  if (storyboard.length) return storyboard.slice(0, 6);
+  if (storyboard.length) {
+    return storyboard.slice(0, 6).map((beat, index) => {
+      const sourceBeat = blueprint.beats?.[index] || {};
+      return {
+        ...beat,
+        source_position: beat.source_position ?? sourceBeat.source_position ?? index + 1,
+        source_title: beat.source_title || sourceBeat.source_title || `Story unit ${index + 1}`,
+        source_excerpt: beat.source_excerpt ?? sourceBeat.source_excerpt ?? ''
+      };
+    });
+  }
   return (blueprint.beats || []).slice(0, 6);
 }
 
@@ -241,7 +251,7 @@ function buildPlatformVersion(platform, blueprint, productionPack, campaignId, s
   const sourceHashValue = sourceHash(JSON.stringify(sourceMetadata));
   const versionLabel = productionPack ? `${productionPack.target_medium} version` : `${blueprint.source_medium} version`;
   const platformVersion = `${sourceVersion}:${platform}:v1`;
-  const concepts = clipConcepts(platform, blueprint, versionLabel, sourceBeats);
+  const concepts = clipConcepts(platform, blueprint, versionLabel, sourceMetadata);
 
   return {
     clip_id: `clip_${randomUUID()}`,
