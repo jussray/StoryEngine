@@ -1,12 +1,12 @@
 // Server-only account identity adapter. Never accepts caller-supplied roles or tenant claims.
-const REF = /^[a-z0-9]{20}$/;
+const PROJECT_REF = 'tarnmxcjpvaxapnjnesf';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function resolvePublicAuthTarget(env = process.env) {
   const ref = String(env.STORYENGINE_SUPABASE_PROJECT_REF || '').trim();
   const url = String(env.SUPABASE_URL || '').trim();
   const key = String(env.STORYENGINE_SUPABASE_PUBLISHABLE_KEY || '').trim();
-  if (!REF.test(ref) || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) return null;
+  if (ref !== PROJECT_REF || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) return null;
   const origin = `https://${ref}.supabase.co`;
   if (url !== origin && url !== origin + '/') return null;
   return {origin, key};
