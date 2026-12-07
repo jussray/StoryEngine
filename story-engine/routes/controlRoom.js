@@ -192,6 +192,45 @@ function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudi
   ];
 }
 
+// Project observed seed events only; never infer stage completion from an older
+// aggregate receipt or treat a historical receipt as current release authority.
+function seedValidationReceipts(db) {
+  if (!tableExists(db, 'events')) return [];
+  const rows = db.prepare(`
+    SELECT id, workspace_id, payload, created_at
+    FROM events
+    WHERE event_type='story_blueprint.seed_gate_completed' AND mode='story_blueprint'
+    ORDER BY created_at DESC, id DESC LIMIT 25
+  `).all();
+  const allowed = new Set(['completed', 'blocked', 'not_run']);
+  return rows.map(row => {
+    const payload = safeJson(row.payload, null);
+    const raw = payload?.phase_statuses;
+    const phases = Object.fromEntries(
+      ['lindymode_validation', 'ooda_decision', 'redteam_seed_check'].map(key =>
+        [key, allowed.has(raw?.[key]) ? raw[key] : 'unknown'])
+    );
+    const signature = Object.values(phases).join('/');
+    const expected = {
+      'completed/completed/completed': 'conversion_ready',
+      'blocked/not_run/not_run': 'blocked_lindymode',
+      'completed/blocked/not_run': 'blocked_ooda',
+      'completed/completed/blocked': 'blocked_redteam'
+    }[signature];
+    const status = expected && payload?.status === expected &&
+      (expected !== 'conversion_ready' || (typeof payload.ooda_decision_id === 'string' && payload.ooda_decision_id.length > 0))
+      ? expected : 'unknown';
+    return {
+      event_id: Number(row.id),
+      workspace_id: row.workspace_id,
+      observed_at: Number(row.created_at),
+      status,
+      phases,
+      evidence_scope: 'historical_event_only'
+    };
+  });
+}
+
 export function buildControlRoomOverview(db, now = Date.now()) {
   const snapshot = getMissionControlSnapshot(db);
   const memory = { ...storyMemorySignals(db), ...engineMemorySignals(db, now) };
@@ -225,6 +264,7 @@ export function buildControlRoomOverview(db, now = Date.now()) {
     founder_economics: founderEconomics,
     llm_gateway: llm,
     recent_run_summaries: runSummaries,
+    seed_validation_receipts: seedValidationReceipts(db),
     pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed, continuity)
   };
 }

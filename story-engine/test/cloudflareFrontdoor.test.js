@@ -254,3 +254,20 @@ test('preview runtime origin is explicitly empty and fails closed', async () => 
   assert.equal(response.headers.get('x-storyengine-edge'), 'runtime-unavailable');
   assert.equal(forwarded, false);
 });
+
+test('scheduled cron tick is a recorded no-op that never reaches the runtime', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalLog = console.log;
+  const logs = [];
+  let fetched = false;
+  try {
+    globalThis.fetch = async () => { fetched = true; throw new Error('unexpected runtime call'); };
+    console.log = line => logs.push(line);
+    await worker.scheduled({ cron: '0 */1 * * *', scheduledTime: 1793130000000 }, {}, {});
+    assert.equal(fetched, false);
+    assert.deepEqual(logs.map(JSON.parse), [{ event: 'storyengine.cron.noop', cron: '0 */1 * * *', scheduledTime: 1793130000000 }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.log = originalLog;
+  }
+});
