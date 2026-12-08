@@ -30,6 +30,8 @@ export const PIPELINE_STAGES = Object.freeze([
   'complete'
 ]);
 
+const BLADER_THRESHOLD = Number(process.env.BLADER_HUMAN_SCORE_THRESHOLD || 72);
+
 const MEDIUM_PATTERNS = [
   ['picture_book', /picture book|children(?:'s)? book|kids? book|storybook/i],
   ['movie', /movie|film|screenplay/i],
@@ -166,9 +168,9 @@ function setStage(db, runId, workspaceId, stage, status, summary, details = {}) 
   const agent = stageAgent(stage);
   db.prepare(`
     UPDATE story_engine_runs
-    SET current_stage=?, active_agent=?, status=?, updated_at=?
+    SET current_stage=?, active_agent=?, updated_at=?
     WHERE run_id=?
-  `).run(stage, agent, status, now, runId);
+  `).run(stage, agent, now, runId);
   db.prepare(`
     INSERT INTO story_engine_stage_events (
       run_id, workspace_id, stage, agent, status, summary, details_json, created_at
@@ -193,7 +195,9 @@ function ensureLindymodeState(db, workspaceId, intent, ghostPlan) {
     current_goal: ghostPlan.goal,
     pipeline_run: ghostPlan.run_id,
     ghost_voice_fingerprint: ghostPlan.voice_fingerprint || null,
-    ghost_draft_status: ghostPlan.draft?.status || null
+    ghost_draft_status: ghostPlan.draft?.status || null,
+    blader_score: ghostPlan.blader_score || 0,
+    detector_report: ghostPlan.detector_report || null
   };
   if (existing) {
     db.prepare(`
@@ -224,8 +228,8 @@ async function buildGhostPlan(runId, intent, profile) {
       'Establish the creative contract.',
       'Build structure and canon.',
       'Draft the first executable story unit with the Ghost voice fingerprint.',
-      'Run the Ghost human-voice post-pass before Lindymode validation.',
-      'Validate continuity, audience fit, and operator constraints.',
+      'Run Ghost humanize and Blader before Lindymode validation.',
+      'Validate continuity, audience fit, detector score, and operator constraints.',
       'Run browser validation before pre-release Redteam.',
       'Finalize the release artifact after pre-release Redteam.',
       'Write a permanent Control Room run summary.',
@@ -233,13 +237,21 @@ async function buildGhostPlan(runId, intent, profile) {
     ],
     ghost_commands: ghostCommandOptions(),
     voice_fingerprint: draft.voice_fingerprint,
+    blader_score: draft.blader_score || 0,
+    detector_report: draft.detector_report || null,
     draft: {
       status: draft.status,
       provider: draft.provider,
       task: draft.task,
       draft_unit: draft.draft_unit,
       humanize_pass: draft.humanize_pass,
-      error: draft.error || null
+      blader_score: draft.blader_score || 0,
+      detector_report: draft.detector_report || null,
+      error: draft.error || null,
+      error_code: draft.error_code || null,
+      blocker_reason: draft.blocker_reason || null,
+      provider_error_type: draft.provider_error_type || null,
+      provider_error_reason: draft.provider_error_reason || null
     },
     human_decisions: ['Approve paid execution when required.', 'Approve Ghost draft before overwriting human-authored text.', 'Approve final release.']
   };
@@ -252,6 +264,9 @@ function runRedteamPreRuntime(intent, decision, operatorCheck, ghostPlan = {}) {
   if (operatorCheck.requires_approval) findings.push({ severity: 'warning', code: 'operator_approval', message: operatorCheck.recommendation });
   if (!ghostPlan.draft?.draft_unit) findings.push({ severity: 'warning', code: 'ghost_no_draft', message: 'Ghost did not produce a draft unit; continue in human-led mode or retry the writer provider.' });
   if (ghostPlan.draft?.status === 'fallback_stub') findings.push({ severity: 'warning', code: 'ghost_provider_fallback', message: 'Ghost writing provider was unavailable; a review-safe fallback stub was created.' });
+  if (ghostPlan.draft?.status !== 'fallback_stub' && Number(ghostPlan.blader_score || 0) < BLADER_THRESHOLD) {
+    findings.push({ severity: 'warning', code: 'blader_low_score', message: `Blader detector score ${ghostPlan.blader_score || 0} is below threshold ${BLADER_THRESHOLD}.`, detector_report: ghostPlan.detector_report || null });
+  }
   return findings;
 }
 
@@ -286,7 +301,14 @@ export async function startStoryEngineRun(db, input = {}) {
   ensureStoryEngineSchema(db);
   const intent = parseStoryIntent(input);
   const runId = randomUUID();
-  const workspaceId = Story.create(db, { title: intent.title, genre: intent.story_kind, pitch: intent.story_vision });
+  const workspaceId = Story.create(db, {
+    title: intent.title,
+    genre: intent.story_kind,
+    pitch: intent.story_vision,
+    tenant_id: input.tenant_id,
+    actor_id: input.actor_id,
+    role: input.role || 'creator'
+  });
   const now = Date.now();
   db.prepare(`
     INSERT INTO story_engine_runs (
@@ -304,7 +326,7 @@ export async function startStoryEngineRun(db, input = {}) {
 
     const ghostPlan = await buildGhostPlan(runId, intent, profile);
     db.prepare('UPDATE story_engine_runs SET ghost_plan_json=? WHERE run_id=?').run(JSON.stringify(ghostPlan), runId);
-    setStage(db, runId, workspaceId, 'ghost', 'completed', 'Ghost created the voice fingerprint and drafted the first review unit.', { ...ghostPlan, draft: { ...ghostPlan.draft, draft_unit: '[stored in ghost_plan_json]' } });
+    setStage(db, runId, workspaceId, 'ghost', 'completed', 'Ghost drafted, Blader revised, and detector scoring completed.', { ...ghostPlan, draft: { ...ghostPlan.draft, draft_unit: '[stored in ghost_plan_json]' } });
 
     ensureLindymodeState(db, workspaceId, intent, ghostPlan);
     setStage(db, runId, workspaceId, 'lindymode', 'completed', 'Lindymode established creative context and canonical starting state.');
@@ -358,6 +380,17 @@ export async function resumeStoryEngineRun(db, runId) {
     ? db.prepare('SELECT * FROM runtime_dispatch_queue WHERE dispatch_id=?').get(run.dispatch_id)
     : null;
   if (!dispatch || ['queued', 'running'].includes(dispatch.status)) return run;
+  if (dispatch.status === 'blocked') {
+    const blockerReason = dispatch.blocker_reason || 'provider_unavailable';
+    const message = dispatch.error || `Runtime blocked by provider: ${blockerReason}.`;
+    db.prepare("UPDATE story_engine_runs SET status='needs_review', error=?, updated_at=? WHERE run_id=?").run(message, Date.now(), runId);
+    setStage(db, runId, run.workspace_id, 'runtime', 'blocked', message, {
+      dispatch_id: dispatch.dispatch_id,
+      error_code: dispatch.error_code || null,
+      blocker_reason: blockerReason
+    });
+    return hydrateRun(db, runId);
+  }
   if (dispatch.status === 'failed') {
     db.prepare("UPDATE story_engine_runs SET status='failed', error=?, updated_at=? WHERE run_id=?").run(dispatch.error || 'Runtime failed.', Date.now(), runId);
     setStage(db, runId, run.workspace_id, 'runtime', 'failed', dispatch.error || 'Runtime failed.');
@@ -429,6 +462,37 @@ export function listStoryEngineRuns(db, limit = 50) {
   `).all(Math.max(1, Math.min(200, Number(limit) || 50)));
 }
 
+export function bladerHealthSnapshot(db, limit = 25) {
+  ensureStoryEngineSchema(db);
+  const rows = db.prepare(`
+    SELECT run_id, workspace_id, ghost_plan_json, updated_at
+    FROM story_engine_runs
+    ORDER BY updated_at DESC LIMIT ?
+  `).all(Math.max(1, Math.min(100, Number(limit) || 25)));
+  const reports = rows.map(row => {
+    try {
+      const ghost = JSON.parse(row.ghost_plan_json || '{}');
+      return {
+        run_id: row.run_id,
+        workspace_id: row.workspace_id,
+        updated_at: row.updated_at,
+        score: Number(ghost.blader_score || ghost.draft?.blader_score || 0),
+        detector_report: ghost.detector_report || ghost.draft?.detector_report || null
+      };
+    } catch {
+      return { run_id: row.run_id, workspace_id: row.workspace_id, updated_at: row.updated_at, score: 0, detector_report: null };
+    }
+  }).filter(item => item.score > 0);
+  const average = reports.length ? Math.round(reports.reduce((sum, item) => sum + item.score, 0) / reports.length) : 0;
+  return {
+    threshold: BLADER_THRESHOLD,
+    average_score: average,
+    below_threshold_count: reports.filter(item => item.score < BLADER_THRESHOLD).length,
+    last_run: reports[0] || null,
+    reports
+  };
+}
+
 export function storyEngineBrainSnapshot(db) {
   ensureStoryEngineSchema(db);
   const runs = listStoryEngineRuns(db, 25);
@@ -439,6 +503,7 @@ export function storyEngineBrainSnapshot(db) {
     active_count: active.length,
     current: active[0] || runs[0] || null,
     pipeline_stages: PIPELINE_STAGES,
-    ghost_commands: ghostCommandOptions()
+    ghost_commands: ghostCommandOptions(),
+    blader_health: bladerHealthSnapshot(db)
   };
 }
