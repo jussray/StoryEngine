@@ -19,7 +19,7 @@ import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
 import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
-import authSessionRoutes from './routes/authSession.js';
+import authSessionRoutes, { isLocalAccountLogin } from './routes/authSession.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -87,16 +87,16 @@ router.use('/api', (req, res, next) => {
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
   return requireAuth(req, res, next);
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
   return enforceWorkspaceAccess(req, res, next);
 });
 router.use('/api/control-room', enforceOperatorApiBoundary);
-authSessionRoutes(router, db);
+authSessionRoutes(router);
 storyRoutes(router, db);
 outlineRoutes(router, db);
 chapterRoutes(router, db);
