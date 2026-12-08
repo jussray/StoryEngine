@@ -19,7 +19,7 @@ import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
 import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
-import authSessionRoutes, { isLocalAccountLogin } from './routes/authSession.js';
+import authSessionRoutes, { isLocalAccountLogin, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -182,7 +182,7 @@ function setPublicSecurityHeaders(res, contentType) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
 }
 
-function serveStatic(filePath, ext, res) {
+function serveStatic(filePath, ext, res, { accountPreview = false } = {}) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -195,7 +195,7 @@ function serveStatic(filePath, ext, res) {
       ? html
       : html.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
     res.writeHead(200, { 'Content-Type': MIME[ext] });
-    res.end(injected);
+    res.end(accountPreview ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-local-account-preview">') : injected);
     return;
   }
   res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
@@ -260,7 +260,9 @@ const server = createServer((req, res) => {
 
   if (ext === '.html' || ext === '.js') {
     enforcePageAccess(urlPath, req, res, () => {
-      if (existsSync(filePath)) serveStatic(filePath, ext, res);
+      if (existsSync(filePath)) serveStatic(filePath, ext, res, {
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+      });
       else {
         res.writeHead(404);
         res.end('Not found');
@@ -269,7 +271,9 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (existsSync(filePath)) serveStatic(filePath, ext, res);
+  if (existsSync(filePath)) serveStatic(filePath, ext, res, {
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+      });
   else {
     res.writeHead(404);
     res.end('Not found');
