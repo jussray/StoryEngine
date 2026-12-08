@@ -1,3 +1,4 @@
+# Copyright © 2026 Juss Ray. All rights reserved. Proprietary and confidential.
 """Lindymode event emitter for the L99 shared event bus.
 
 The emitter appends Lindymode continuity and state-drift events to an NDJSON

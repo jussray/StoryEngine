@@ -1,6 +1,7 @@
 // models/lindymodeModel.js
 
 import '../lib/sqliteTransaction.js';
+import { continuityHealthFromEvidence } from '../lib/continuityHealth.js';
 
 export function getState(db, workspace_id) {
   const row = db.prepare('SELECT * FROM lindymode_state WHERE workspace_id = ?').get(workspace_id);
@@ -9,6 +10,13 @@ export function getState(db, workspace_id) {
     ...row,
     state: JSON.parse(row.state_json || '{}')
   };
+}
+
+export function getContinuityHealth(db, workspace_id) {
+  return continuityHealthFromEvidence({
+    state: getState(db, workspace_id),
+    incidents: listIncidents(db, workspace_id, 'active', 500)
+  });
 }
 
 export function upsertState(db, workspace_id, input = {}) {

@@ -1,3 +1,4 @@
+# Copyright © 2026 Juss Ray. All rights reserved. Proprietary and confidential.
 """Minimal HTTP service that connects `dashboards/l99_events_dashboard.html`
 to the shared `samples/events.ndjson` live feed.
 

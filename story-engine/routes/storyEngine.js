@@ -8,7 +8,8 @@ import {
   approveStoryEngineRun,
   getStoryEngineRun,
   listStoryEngineRuns,
-  storyEngineBrainSnapshot
+  storyEngineBrainSnapshot,
+  ensureStoryEngineSchema
 } from '../lib/storyEngineOrchestrator.js';
 import {
   ASSIST_MODES,
@@ -16,7 +17,16 @@ import {
   setWorkspaceAssist,
   recordAssistContribution
 } from '../lib/assistMode.js';
+import {
+  isHumanLedAssistMode,
+  resolveStoryEngineAssistMode,
+  startHumanLedStoryEngineRun
+} from '../lib/storyEngineAssistAuthority.js';
+import { ensureRuntimeDispatchSchema } from '../lib/runtimeDispatcher.js';
 import { log } from '../models/eventModel.js';
+import * as Story from '../models/storyModel.js';
+import { requireWorkspaceAccess } from '../lib/securityContext.js';
+import { canCreateWorkspace, workspaceCreationDenial } from '../lib/workspaceCreationAuthority.js';
 
 function cancelQueuedDispatch(db, dispatchId) {
   if (!dispatchId) return;
@@ -98,7 +108,43 @@ function applyAssistMode(db, run, requestedMode) {
   };
 }
 
+function authorizedWorkspaceIds(db, auth) {
+  return new Set(Story.list(db, auth).map(item => item.workspace_id));
+}
+
+function scopedRuns(db, auth, limit) {
+  const allowed = authorizedWorkspaceIds(db, auth);
+  return listStoryEngineRuns(db, limit).filter(run => allowed.has(run.workspace_id));
+}
+
+function scopedBrain(db, auth) {
+  const allowed = authorizedWorkspaceIds(db, auth);
+  const brain = storyEngineBrainSnapshot(db);
+  const recentRuns = brain.recent_runs.filter(run => allowed.has(run.workspace_id));
+  const activeRuns = brain.active_runs.filter(run => allowed.has(run.workspace_id));
+  const reports = (brain.blader_health?.reports || []).filter(report => allowed.has(report.workspace_id));
+  const average = reports.length
+    ? Math.round(reports.reduce((sum, item) => sum + Number(item.score || 0), 0) / reports.length)
+    : 0;
+  return {
+    ...brain,
+    recent_runs: recentRuns,
+    active_runs: activeRuns,
+    active_count: activeRuns.length,
+    current: activeRuns[0] || recentRuns[0] || null,
+    blader_health: {
+      ...brain.blader_health,
+      average_score: average,
+      below_threshold_count: reports.filter(item => item.score < brain.blader_health.threshold).length,
+      last_run: reports[0] || null,
+      reports
+    }
+  };
+}
+
 export default function storyEngineRoutes(router, db) {
+  ensureRuntimeDispatchSchema(db);
+
   router.get('/api/story-engine/options', (req, res) => {
     json(res, 200, {
       pipeline_stages: PIPELINE_STAGES,
@@ -117,9 +163,23 @@ export default function storyEngineRoutes(router, db) {
   });
 
   router.post('/api/story-engine/runs', async (req, res) => {
+    if (!canCreateWorkspace(req.auth)) {
+      return json(res, 403, { ...workspaceCreationDenial(req.auth), request_id: req.request_id });
+    }
     try {
-      const run = await startStoryEngineRun(db, req.body || {});
-      json(res, 201, applyAssistMode(db, run, req.body?.assist_mode));
+      const input = {
+        ...(req.body || {}),
+        tenant_id: req.auth?.tenant_id,
+        actor_id: req.auth?.actor_id,
+        role: req.auth?.role || 'creator'
+      };
+      const assistMode = resolveStoryEngineAssistMode(db, input.assist_mode);
+      if (isHumanLedAssistMode(assistMode)) {
+        const run = await startHumanLedStoryEngineRun(db, input, assistMode);
+        return json(res, 201, run);
+      }
+      const run = await startStoryEngineRun(db, input);
+      json(res, 201, applyAssistMode(db, run, assistMode));
     } catch (error) {
       json(res, 400, { error: error.message });
     }
@@ -128,20 +188,25 @@ export default function storyEngineRoutes(router, db) {
   router.get('/api/story-engine/runs', (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
-      json(res, 200, listStoryEngineRuns(db, Number(url.searchParams.get('limit') || 50)));
+      json(res, 200, scopedRuns(db, req.auth, Number(url.searchParams.get('limit') || 50)));
     } catch (error) {
       json(res, 500, { error: error.message });
     }
   });
 
-  router.get('/api/story-engine/brain', (req, res) => {
-    try { json(res, 200, storyEngineBrainSnapshot(db)); }
-    catch (error) { json(res, 500, { error: error.message }); }
-  });
-
-  router.get('/api/story-engine/runs/:run_id', async (req, res) => {
+  router.get('/api/story-engine/workspaces/:workspace_id/latest-run', async (req, res) => {
+    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
     try {
-      const run = await getStoryEngineRun(db, req.params.run_id);
+      ensureStoryEngineSchema(db);
+      const latest = db.prepare(`
+        SELECT run_id
+        FROM story_engine_runs
+        WHERE workspace_id=?
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 1
+      `).get(req.params.workspace_id);
+      if (!latest) return json(res, 404, { error: 'No Story Engine run exists for this workspace.' });
+      const run = await getStoryEngineRun(db, latest.run_id, { resume: false });
       if (!run) return json(res, 404, { error: 'Story Engine run not found.' });
       json(res, 200, run);
     } catch (error) {
@@ -149,15 +214,44 @@ export default function storyEngineRoutes(router, db) {
     }
   });
 
+  router.get('/api/story-engine/brain', (req, res) => {
+    try { json(res, 200, scopedBrain(db, req.auth)); }
+    catch (error) { json(res, 500, { error: error.message }); }
+  });
+
+  router.get('/api/story-engine/runs/:run_id', async (req, res) => {
+    try {
+      const run = await getStoryEngineRun(db, req.params.run_id, { resume: false });
+      if (!run) return json(res, 404, { error: 'Story Engine run not found.' });
+      if (!requireWorkspaceAccess(req, res, run.workspace_id)) return;
+      json(res, 200, run);
+    } catch (error) {
+      json(res, 500, { error: error.message });
+    }
+  });
+
   router.post('/api/story-engine/runs/:run_id/approve', (req, res) => {
+    const target = db.prepare('SELECT workspace_id FROM story_engine_runs WHERE run_id=?').get(req.params.run_id);
+    if (!target) return json(res, 404, { error: 'Story Engine run not found.' });
+    if (!requireWorkspaceAccess(req, res, target.workspace_id)) return;
+
     try { json(res, 200, approveStoryEngineRun(db, req.params.run_id)); }
     catch (error) { json(res, /not found/i.test(error.message) ? 404 : 400, { error: error.message }); }
   });
 
   router.post('/api/story-engine/runs/:run_id/resume', async (req, res) => {
     try {
+      ensureStoryEngineSchema(db);
+      const target = db.prepare('SELECT workspace_id, status FROM story_engine_runs WHERE run_id=?').get(req.params.run_id);
+      if (!target) return json(res, 404, { error: 'Story Engine run not found.' });
+      if (!requireWorkspaceAccess(req, res, target.workspace_id)) return;
+      if (['writer_active', 'co_writer_ready'].includes(target.status)) {
+        return json(res, 409, {
+          error: 'Human-led Assist Mode does not permit autonomous pipeline resume.',
+          code: 'ASSIST_AUTHORITY_BLOCKS_AUTONOMOUS_RESUME'
+        });
+      }
       const run = await getStoryEngineRun(db, req.params.run_id, { resume: true });
-      if (!run) return json(res, 404, { error: 'Story Engine run not found.' });
       json(res, 200, run);
     } catch (error) {
       json(res, 500, { error: error.message });

@@ -1,3 +1,4 @@
+# Copyright © 2026 Juss Ray. All rights reserved. Proprietary and confidential.
 """Shared L99 event bus validator and appender.
 
 Every producer (Lindymode, RiverEditor shell, rolling-window telemetry, ...)
@@ -51,9 +52,6 @@ def validate_event(event: dict[str, Any], schema: dict[str, Any] | None = None) 
         if prop is None:
             continue
         if value is None:
-            # No property in this schema is declared nullable (no
-            # "type": [..., "null"]); a present-but-null value on a typed
-            # field is invalid, not something to silently skip.
             problems.append(f"{key} is null but schema requires type {prop.get('type')!r}")
             continue
         enum = prop.get("enum")

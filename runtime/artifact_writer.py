@@ -1,22 +1,18 @@
+# Copyright © 2026 Juss Ray. All rights reserved. Proprietary and confidential.
 """L99 machine-readable artifact writer.
 
-Events on the shared event bus reference an `artifact_ref` path (e.g.
-`artifacts/revocation_0001.json`), but until now nothing in code actually wrote
-those files. This module is the single place that formats and persists
-decision, revocation, incident, Lindymode, and shell artifacts under
-`artifacts/<category>/<artifact_id>.json`.
-
-`build_decision_artifact` applies `policies/provenance_rules.json`'s decision
-order and required matches to produce an auditable decision record matching
-the contract in `docs/provenance_engine.md`. It only formats and validates a
-decision from explicit inputs — it does not implement live cache-candidate
-evaluation (that is the still-unbuilt Provenance Engine itself).
+This module preserves the general `ArtifactWriter` API and the repository's
+legacy decision/revocation/incident helpers used by promotion gates,
+RiverEditor, Lindymode, and rolling-window telemetry.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -26,50 +22,181 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from l99_event_bus import load_events  # noqa: E402
 
+DEFAULT_ARTIFACT_ROOT = os.environ.get("L99_ARTIFACT_ROOT", "/tmp/l99_artifacts")
+_TS_FMT = "%Y-%m-%dT%H-%M-%SZ"
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS_DIR = ROOT / "artifacts"
 PROVENANCE_RULES_PATH = ROOT / "policies" / "provenance_rules.json"
-
+_SAFE_PATH_COMPONENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 _rules_cache: dict[str, Any] | None = None
 
 
-def load_provenance_rules(path: str | Path = PROVENANCE_RULES_PATH) -> dict[str, Any]:
-    global _rules_cache
-    if _rules_cache is None:
-        with Path(path).open("r", encoding="utf-8") as handle:
-            _rules_cache = json.load(handle)
-    return _rules_cache
+@dataclass
+class WriteResult:
+    """Returned by :meth:`ArtifactWriter.write`."""
+
+    ref: str
+    abs_path: Path
+    size_bytes: int
+    sha256: str
+    written_at: str
 
 
-_SAFE_PATH_COMPONENT = re.compile(r"^[A-Za-z0-9_.-]+$")
+class ArtifactWriter:
+    """Writes validated, uniquely named artifacts to a configured root."""
+
+    def __init__(
+        self,
+        root: str | Path = DEFAULT_ARTIFACT_ROOT,
+        *,
+        pretty: bool = True,
+        overwrite: bool = False,
+    ) -> None:
+        self._root = Path(root).expanduser().resolve()
+        self._pretty = pretty
+        self._overwrite = overwrite
+
+    def write(
+        self,
+        kind: str,
+        payload: Any,
+        *,
+        date_prefix: str | None = None,
+        suffix: str | None = None,
+        raw: bool = False,
+    ) -> WriteResult:
+        _validate_kind(kind)
+        ts = _utc_now()
+        date_seg = date_prefix or ts[:10]
+        ts_safe = datetime.now(timezone.utc).strftime(_TS_FMT)
+        nonce = _short_nonce()
+        name_parts = [kind, ts_safe, nonce]
+        if suffix:
+            name_parts.append(_slugify(suffix))
+        ext = ".bin" if raw else ".json"
+        filename = "_".join(name_parts) + ext
+
+        rel_dir = Path(kind) / date_seg
+        abs_dir = self._root / rel_dir
+        abs_dir.mkdir(parents=True, exist_ok=True)
+        abs_path = abs_dir / filename
+        if abs_path.exists() and not self._overwrite:
+            raise FileExistsError(f"Artifact already exists: {abs_path}")
+
+        if raw:
+            if not isinstance(payload, (bytes, bytearray)):
+                raise TypeError(
+                    f"raw=True requires bytes payload, got {type(payload).__name__}"
+                )
+            data_bytes = bytes(payload)
+        else:
+            data_bytes = _to_json_bytes(payload, pretty=self._pretty)
+
+        abs_path.write_bytes(data_bytes)
+        ref = str(rel_dir / filename)
+        return WriteResult(
+            ref=ref,
+            abs_path=abs_path,
+            size_bytes=len(data_bytes),
+            sha256=hashlib.sha256(data_bytes).hexdigest(),
+            written_at=ts,
+        )
+
+    def exists(self, ref: str) -> bool:
+        return (self._root / ref).exists()
+
+    def read_json(self, ref: str) -> Any:
+        path = self._root / ref
+        if not path.exists():
+            raise FileNotFoundError(f"Artifact not found: {ref}")
+        return json.loads(path.read_bytes())
+
+    def delete(self, ref: str) -> bool:
+        path = self._root / ref
+        if path.exists():
+            path.unlink()
+            return True
+        return False
+
+    @property
+    def root(self) -> Path:
+        return self._root
+
+
+def _validate_kind(kind: str) -> None:
+    if not kind or not kind.replace("_", "").replace("-", "").isalnum():
+        raise ValueError(
+            "Artifact kind must be alphanumeric (underscores/hyphens ok), "
+            f"got: {kind!r}"
+        )
+
+
+def _utc_now() -> str:
+    return datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
+
+
+def _short_nonce(length: int = 6) -> str:
+    import secrets
+
+    return secrets.token_hex(length // 2 + 1)[:length]
+
+
+def _slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:40]
+
+
+def _to_json_bytes(obj: Any, *, pretty: bool) -> bytes:
+    indent = 2 if pretty else None
+    return json.dumps(
+        obj,
+        indent=indent,
+        ensure_ascii=False,
+        default=str,
+    ).encode()
 
 
 def _sanitize_path_component(value: str, label: str) -> str:
-    """Reject anything that isn't a safe single filesystem path component.
-
-    `artifact_id` (and, defensively, `category`) can originate from
-    attacker-influenced input — e.g. `:open episode <correlation_id>` feeds
-    a shell argument straight into `build_incident_artifact`'s artifact_id.
-    Without this check, a value like `../../policies/provenance_rules`
-    would escape `artifacts/<category>/` entirely.
-    """
-    if value in {".", ".."} or "/" in value or "\\" in value or not _SAFE_PATH_COMPONENT.match(value):
+    """Reject path traversal and multi-component artifact identifiers."""
+    if (
+        value in {".", ".."}
+        or "/" in value
+        or "\\" in value
+        or not _SAFE_PATH_COMPONENT.match(value)
+    ):
         raise ValueError(f"unsafe {label}: {value!r}")
     return value
 
 
-def write_artifact(category: str, artifact_id: str, payload: dict[str, Any], artifacts_dir: str | Path = ARTIFACTS_DIR) -> str:
-    """Write one JSON artifact and return its path relative to the repo root."""
+def write_artifact(
+    category: str,
+    artifact_id: str,
+    payload: dict[str, Any],
+    artifacts_dir: str | Path = ARTIFACTS_DIR,
+) -> str:
+    """Write one stable-id JSON artifact and return its reference."""
     category = _sanitize_path_component(category, "category")
     artifact_id = _sanitize_path_component(artifact_id, "artifact_id")
     directory = Path(artifacts_dir) / category
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{artifact_id}.json"
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     try:
         return str(path.relative_to(ROOT))
     except ValueError:
         return str(path)
+
+
+def load_provenance_rules(
+    path: str | Path = PROVENANCE_RULES_PATH,
+) -> dict[str, Any]:
+    global _rules_cache
+    if _rules_cache is None:
+        with Path(path).open("r", encoding="utf-8") as handle:
+            _rules_cache = json.load(handle)
+    return _rules_cache
 
 
 def evaluate_decision(
@@ -89,10 +216,9 @@ def evaluate_decision(
     confidence_threshold: float = 0.0,
     rules: dict[str, Any] | None = None,
 ) -> tuple[str, str, bool, bool]:
-    """Apply the provenance decision order and return
-    (final_action, reason_code, semantic_similarity_evaluated, incident_required).
-    """
     rules = rules or load_provenance_rules()
+    if not rules.get("decision_order"):
+        raise ValueError("provenance decision_order is missing")
 
     if producer_tenant_id != consumer_tenant_id:
         return "block", "tenant_mismatch", False, True
@@ -110,7 +236,6 @@ def evaluate_decision(
         return "block", "integrity_hash_mismatch", False, False
     if confidence_score is not None and confidence_score < confidence_threshold:
         return "miss", "low_confidence", False, False
-
     return "allow", "structural_checks_passed", True, False
 
 
@@ -150,7 +275,6 @@ def build_decision_artifact(
         confidence_score=confidence_score,
         confidence_threshold=confidence_threshold,
     )
-
     artifact = {
         "request_id": request_id,
         "candidate_entry_id": candidate_entry_id,
@@ -168,7 +292,9 @@ def build_decision_artifact(
         "reason_code": reason_code,
         "semantic_similarity_evaluated": similarity_evaluated,
         "incident_required": incident_required,
-        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "created_at": datetime.now(timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
     }
     write_artifact("decisions", request_id, artifact, artifacts_dir)
     return artifact
@@ -202,7 +328,9 @@ def build_revocation_artifact(
         "affected_partitions": sorted(affected_partitions),
         "invalidation_action": invalidation_action,
         "promotion_blocked": promotion_blocked,
-        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "created_at": datetime.now(timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
     }
     write_artifact("revocations", event_id, artifact, artifacts_dir)
     return artifact
@@ -224,19 +352,28 @@ def build_incident_artifact(
     events: Iterable[dict[str, Any]],
     artifacts_dir: str | Path = ARTIFACTS_DIR,
 ) -> dict[str, Any]:
-    """Aggregate every event sharing a correlation_id into one incident episode."""
+    correlation_id = _sanitize_path_component(correlation_id, "correlation_id")
     chain = sorted(
-        (event for event in events if event.get("correlation_id") == correlation_id),
+        (
+            event
+            for event in events
+            if event.get("correlation_id") == correlation_id
+        ),
         key=lambda event: event.get("timestamp_utc", ""),
     )
     critical_count = sum(1 for event in chain if _is_critical(event))
-
     artifact = {
         "correlation_id": correlation_id,
         "event_count": len(chain),
         "critical_event_count": critical_count,
         "is_critical": critical_count > 0,
-        "tenant_ids": sorted({event.get("tenant_id") for event in chain if event.get("tenant_id")}),
+        "tenant_ids": sorted(
+            {
+                event.get("tenant_id")
+                for event in chain
+                if event.get("tenant_id")
+            }
+        ),
         "first_event_at": chain[0].get("timestamp_utc") if chain else None,
         "last_event_at": chain[-1].get("timestamp_utc") if chain else None,
         "chain": [
@@ -262,39 +399,8 @@ def build_incident_artifact_from_feed(
     feed_path: str | Path,
     artifacts_dir: str | Path = ARTIFACTS_DIR,
 ) -> dict[str, Any]:
-    return build_incident_artifact(correlation_id, load_events(feed_path), artifacts_dir)
-
-
-if __name__ == "__main__":
-    decision = build_decision_artifact(
-        candidate_entry_id="cache_456",
-        producer_tenant_id="tenant_alpha",
-        consumer_tenant_id="tenant_alpha",
-        producer_user_scope="user_1",
-        consumer_user_scope="user_1",
-        producer_authorization_scope=["story:read"],
-        consumer_authorization_scope=["story:read"],
-        provenance_domain="story_state",
-        producer_revocation_epoch=8,
-        consumer_revocation_epoch=8,
+    return build_incident_artifact(
+        correlation_id,
+        load_events(feed_path),
+        artifacts_dir,
     )
-    print("decision:", decision["final_action"], decision["reason_code"])
-
-    revocation = build_revocation_artifact(
-        reason="permission_revoked",
-        tenant_id="tenant_alpha",
-        user_scope="user_1",
-        authorization_scope=["project:read"],
-        namespace="story_state",
-        previous_revocation_epoch=7,
-        new_revocation_epoch=8,
-        affected_partitions=["l99_partition_alpha_story_state"],
-        invalidation_action="invalidate_scope",
-    )
-    print("revocation:", revocation["event_id"])
-
-    incident = build_incident_artifact_from_feed(
-        "inc_20260707_alpha_001",
-        Path(__file__).resolve().parent.parent / "samples" / "events.ndjson",
-    )
-    print("incident:", incident["correlation_id"], incident["event_count"], "events")
