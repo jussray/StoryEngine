@@ -4,7 +4,7 @@ L99 treats isolation, provenance, revocation, evidence, and rollback as runtime 
 
 ## MCP servers
 
-- **GitHub:** repository, pull-request, Actions, and security evidence with allow-listed toolsets and lockdown mode.
+- **GitHub:** repository, pull-request, Actions, and security evidence with allow-listed toolsets, lockdown mode, and explicit read-only mode. Repository mutations belong to a separately authorized workflow, not this research configuration.
 - **Bright Data:** optional VS Code/Codespaces configuration, kept outside the active MCP manifest in `.vscode/mcp.bright-data.example.json`. The example pins the package and prompts for `API_TOKEN`. Do not activate it until a runtime tool inventory and an enforced public npm/PyPI-only request boundary have been verified. `GROUPS=code` is not a security boundary: newer versions map it to broader scraper tools.
 - **Microsoft Learn:** current official Microsoft technical documentation and code samples; no authentication required.
 
@@ -14,4 +14,4 @@ Bright Data Pro Mode, browser automation, ecommerce tools, broad scraping, and g
 
 Do not send tenant identifiers, user identifiers, cache entries, provenance artifacts, event-bus records, incident evidence, private prompts, credentials, or production traces to external MCP tools.
 
-Existing main-branch GitHub, read-only project-scoped Supabase, Context7 and isolated Playwright configurations are retained unchanged. The external-tool restrictions above apply to all integrations; do not interpret tool configuration as runtime authorization.
+Existing main-branch GitHub toolsets and lockdown mode, read-only project-scoped Supabase, Context7 and isolated Playwright configurations are retained; GitHub research access is further restricted to read-only. The external-tool restrictions above apply to all integrations; do not interpret tool configuration as runtime authorization.

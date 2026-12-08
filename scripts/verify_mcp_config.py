@@ -53,6 +53,9 @@ def validate(relative: str, servers: dict, expected_project_ref: str, require_st
     headers = github.get("headers", {})
     require(headers.get("X-MCP-Toolsets") == TOOLSETS, f"{relative}:github toolsets drifted")
     require(headers.get("X-MCP-Lockdown") == "true", f"{relative}:github lockdown must remain enabled while public")
+    require(headers.get("X-MCP-Readonly") == "true", f"{relative}:github research tools must remain read-only")
+    require(sum(key.lower() == "x-mcp-readonly" for key in headers) == 1,
+            f"{relative}:github read-only header must not have case-insensitive duplicates")
     require("Authorization" not in headers, f"{relative}:do not commit GitHub authorization headers")
     require(headers.get("X-MCP-Insiders") != "true", f"{relative}:GitHub Insiders is private opt-in only")
 
