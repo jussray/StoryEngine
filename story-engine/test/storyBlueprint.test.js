@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import * as Story from '../models/storyModel.js';
 import * as Chapter from '../models/chapterModel.js';
 import { upsertCreativeProfile, creativeProfileContext } from '../lib/creativeProfile.js';
+import { buildStoryGenome, getStoryGenome } from '../lib/storyGenome.js';
 import {
   BLUEPRINT_TARGETS,
   buildStoryBlueprint,
@@ -18,6 +19,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const schema = readFileSync(join(__dirname, '../db/schema.sql'), 'utf8');
+const TEST_IDENTITY = Object.freeze({ tenant_id: 'tenant-test', actor_id: 'actor-test', role: 'creator' });
 
 function createDb() {
   const db = new DatabaseSync(':memory:');
@@ -29,7 +31,8 @@ function createValidatedBook(db) {
   const workspaceId = Story.create(db, {
     title: 'The Little Cloud Garden',
     genre: 'educational',
-    pitch: 'A shy cloud learns rain helps flowers grow.'
+    pitch: 'A shy cloud learns rain helps flowers grow.',
+    ...TEST_IDENTITY
   });
   upsertCreativeProfile(db, workspaceId, {
     story_vision: 'A shy cloud learns rain helps flowers grow.',
@@ -89,7 +92,7 @@ test('continuation options unlock only after seed gate passes', () => {
   db.close();
 });
 
-test('a seed-gated book blueprint converts into a YouTube Short workspace', () => {
+test('a seed-gated book blueprint converts into a YouTube Short workspace with source ownership', () => {
   const db = createDb();
   const workspaceId = createValidatedBook(db);
   const conversion = convertBlueprint(db, workspaceId, 'youtube_short');
@@ -99,8 +102,34 @@ test('a seed-gated book blueprint converts into a YouTube Short workspace', () =
   assert.equal(conversion.validation.checks.some(check => check.check === 'lindymode_seed_validated' && check.passed), true);
   assert.equal(conversion.validation.checks.some(check => check.check === 'ooda_seed_cleared' && check.passed), true);
   assert.equal(conversion.validation.checks.some(check => check.check === 'redteam_seed_checked' && check.passed), true);
+  assert.equal(conversion.validation.checks.some(check => check.check === 'source_ownership_preserved' && check.passed), true);
   assert.ok(conversion.target_workspace_id);
   assert.match(conversion.conversion.structure[0], /hook/i);
+  assert.equal(conversion.conversion.source_genome.workspace_id, workspaceId);
+  assert.ok(conversion.conversion.source_genome.version >= 1);
+  assert.match(conversion.conversion.source_genome.genome_hash, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(
+    conversion.validation.checks.some(check => check.check === 'source_genome_bound' && check.passed),
+    true
+  );
+
+  const sourceGenomeAtConversion = { ...conversion.conversion.source_genome };
+  Chapter.create(db, workspaceId, {
+    title: 'After the Conversion',
+    content: 'Cloud learns another lesson after the adaptation already exists.',
+    position: 2
+  });
+  const evolvedGenome = buildStoryGenome(db, workspaceId);
+  assert.ok(evolvedGenome.version > sourceGenomeAtConversion.version);
+  assert.notEqual(evolvedGenome.genome_hash, sourceGenomeAtConversion.genome_hash);
+
+  const storedConversion = listBlueprintConversions(db, conversion.blueprint_id)[0];
+  assert.deepEqual(storedConversion.conversion.source_genome, sourceGenomeAtConversion);
+  assert.equal(getStoryGenome(db, workspaceId).version, evolvedGenome.version);
+
+  const derived = Story.get(db, conversion.target_workspace_id);
+  assert.equal(derived.tenant_id, TEST_IDENTITY.tenant_id);
+  assert.equal(derived.created_by_actor_id, TEST_IDENTITY.actor_id);
 
   const targetProfile = creativeProfileContext(db, conversion.target_workspace_id);
   assert.equal(targetProfile.audience, 'eli5');
@@ -115,7 +144,8 @@ test('conversion blocks when Lindymode seed validation fails', () => {
   const workspaceId = Story.create(db, {
     title: 'Empty Seed',
     genre: 'educational',
-    pitch: 'A book that is not ready.'
+    pitch: 'A book that is not ready.',
+    ...TEST_IDENTITY
   });
   upsertCreativeProfile(db, workspaceId, {
     story_vision: 'A book that is not ready.',
@@ -139,4 +169,147 @@ test('movie conversion preserves canon promises from the source book', () => {
   assert.equal(conversion.conversion.validation_promises.includes('preserve canon and character identity'), true);
   assert.equal(conversion.conversion.validation_promises.includes('adapt pacing to target medium'), true);
   db.close();
+});
+
+
+test('legacy blueprint without source_genome resolves against the exact current immutable Genome', () => {
+  const db = createDb();
+  const workspaceId = createValidatedBook(db);
+  const blueprint = buildStoryBlueprint(db, workspaceId);
+  const stored = db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?')
+    .get(blueprint.blueprint_id);
+  const legacyBlueprint = JSON.parse(stored.blueprint_json);
+  delete legacyBlueprint.source_genome;
+  delete legacyBlueprint.canon.genome_hash;
+  db.prepare('UPDATE story_blueprints SET blueprint_json=? WHERE blueprint_id=?')
+    .run(JSON.stringify(legacyBlueprint), blueprint.blueprint_id);
+
+  const conversion = convertBlueprint(db, workspaceId, 'youtube_short');
+
+  assert.equal(conversion.conversion.source_genome.workspace_id, workspaceId);
+  assert.equal(conversion.conversion.source_genome.version, legacyBlueprint.canon.version);
+  assert.match(conversion.conversion.source_genome.genome_hash, /^sha256:[0-9a-f]{64}$/);
+
+  db.close();
+});
+
+test('conversion fails before creating a target workspace when a legacy blueprint points to an unprovable Genome version', () => {
+  const db = createDb();
+  const workspaceId = createValidatedBook(db);
+  const blueprint = buildStoryBlueprint(db, workspaceId);
+  const stored = db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?')
+    .get(blueprint.blueprint_id);
+  const legacyBlueprint = JSON.parse(stored.blueprint_json);
+  delete legacyBlueprint.source_genome;
+  legacyBlueprint.canon.version = 999;
+  delete legacyBlueprint.canon.genome_hash;
+  db.prepare('UPDATE story_blueprints SET blueprint_json=? WHERE blueprint_id=?')
+    .run(JSON.stringify(legacyBlueprint), blueprint.blueprint_id);
+
+  const storyCountBefore = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+
+  assert.throws(
+    () => convertBlueprint(db, workspaceId, 'youtube_short'),
+    /no immutable historical snapshot/
+  );
+
+  const storyCountAfter = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+  assert.equal(storyCountAfter, storyCountBefore);
+  assert.equal(listBlueprintConversions(db, blueprint.blueprint_id).length, 0);
+
+  db.close();
+});
+
+
+test('conversion rejects a Blueprint whose source Genome declares another workspace', () => {
+  const db = createDb();
+  const workspaceId = createValidatedBook(db);
+  const blueprint = buildStoryBlueprint(db, workspaceId);
+  const stored = db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?')
+    .get(blueprint.blueprint_id);
+  const corrupted = JSON.parse(stored.blueprint_json);
+  corrupted.source_genome.workspace_id = 'foreign-workspace';
+  db.prepare('UPDATE story_blueprints SET blueprint_json=? WHERE blueprint_id=?')
+    .run(JSON.stringify(corrupted), blueprint.blueprint_id);
+
+  const storyCountBefore = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+
+  assert.throws(
+    () => convertBlueprint(db, workspaceId, 'youtube_short'),
+    /workspace does not match the source workspace/
+  );
+
+  const storyCountAfter = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+  assert.equal(storyCountAfter, storyCountBefore);
+  assert.equal(listBlueprintConversions(db, blueprint.blueprint_id).length, 0);
+
+  db.close();
+});
+
+
+test('title-only and partially empty manuscripts stop at Lindymode before OODA or Redteam', () => {
+  for (const partial of [false, true]) {
+    const db = createDb();
+    try {
+      const workspaceId = Story.create(db, { title: 'Incomplete manuscript', genre: 'educational', pitch: 'A story about plants.', ...TEST_IDENTITY });
+      upsertCreativeProfile(db, workspaceId, {
+        story_vision: 'A story about plants.', story_kind: 'educational', emotional_effect: 'wonder',
+        medium: 'book', audience: 'adult', goal: 'entertain_and_teach'
+      });
+      if (partial) Chapter.create(db, workspaceId, { title: 'One', content: 'A real manuscript.', position: 0 });
+      Chapter.create(db, workspaceId, { title: 'A title is not manuscript content', content: '   ', position: 1 });
+      const blueprint = buildStoryBlueprint(db, workspaceId);
+      const gate = blueprint.blueprint.seed_gate;
+      assert.equal(gate.status, 'blocked_lindymode');
+      assert.equal(gate.lindymode_validation.status, 'blocked');
+      assert.ok(gate.lindymode_validation.findings.some(finding => finding.code === 'seed_empty_source_units'));
+      assert.equal(gate.ooda_decision.status, 'not_run');
+      assert.equal(gate.ooda_decision.decision_id, null);
+      assert.equal(gate.redteam_seed_check.status, 'not_run');
+      assert.equal(gate.redteam_seed_check.challenged_at, null);
+      const receipt = db.prepare("SELECT payload FROM events WHERE workspace_id=? AND event_type='story_blueprint.seed_gate_completed' ORDER BY id DESC LIMIT 1").get(workspaceId);
+      const event = JSON.parse(receipt.payload);
+      assert.deepEqual(event.phase_statuses, { lindymode_validation: 'blocked', ooda_decision: 'not_run', redteam_seed_check: 'not_run' });
+      assert.equal(event.ooda_decision_id, null);
+      assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
+      const before = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+      assert.throws(() => convertBlueprint(db, workspaceId, 'youtube_short'), /Seed is not conversion-ready/i);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories').get().count, before);
+      assert.equal(listBlueprintConversions(db, blueprint.blueprint_id).length, 0);
+    } finally {
+      db.close();
+    }
+  }
+});
+
+
+test('cached seed without consistent observed phase receipts cannot unlock any continuation until rebuilt', () => {
+  for (const corrupt of [
+    gate => { delete gate.lindymode_validation.status; },
+    gate => { gate.ooda_decision.passed = false; },
+    gate => { gate.redteam_seed_check.status = 'not_run'; }
+  ]) {
+    const db = createDb();
+    try {
+      const workspaceId = createValidatedBook(db);
+      const initial = buildStoryBlueprint(db, workspaceId);
+      assert.equal(initial.validation.passed, true);
+      const stored = db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?').get(initial.blueprint_id);
+      const old = JSON.parse(stored.blueprint_json);
+      corrupt(old.seed_gate);
+      db.prepare('UPDATE story_blueprints SET blueprint_json=? WHERE blueprint_id=?').run(JSON.stringify(old), initial.blueprint_id);
+      const options = getBlueprintContinuationOptions(db, workspaceId);
+      assert.equal(options.seed_gate.status, 'requires_revalidation');
+      assert.equal(options.seed_gate.conversion_ready, false);
+      assert.deepEqual(options.options, []);
+      const count = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+      assert.throws(() => convertBlueprint(db, workspaceId, 'youtube_short'), /Seed is not conversion-ready/);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories').get().count, count);
+      assert.equal(listBlueprintConversions(db, initial.blueprint_id).length, 0);
+      assert.equal(db.prepare('SELECT blueprint_json FROM story_blueprints WHERE blueprint_id=?').get(initial.blueprint_id).blueprint_json, JSON.stringify(old));
+      const rebuilt = buildStoryBlueprint(db, workspaceId);
+      assert.equal(rebuilt.validation.passed, true);
+      assert.ok(getBlueprintContinuationOptions(db, workspaceId).options.length > 0);
+    } finally { db.close(); }
+  }
 });

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import * as Story from '../models/storyModel.js';
 import * as Chapter from '../models/chapterModel.js';
 import { creativeProfileContext, upsertCreativeProfile } from './creativeProfile.js';
-import { getStoryGenome, buildStoryGenome } from './storyGenome.js';
+import { getStoryGenome, getStoryGenomeVersion, buildStoryGenome } from './storyGenome.js';
 import { getChildrenBookProfile } from './childrenBookProfile.js';
 import { evaluateAudienceFit } from './audienceLens.js';
 import { evaluateWorkspace, persistDecision } from './decisionEngine.js';
@@ -96,18 +96,21 @@ function pageOrChapterBeats(chapters) {
   }));
 }
 
-function validateLindymodeSeed(profile, chapters, text) {
+function validateLindymodeSeed(profile, chapters) {
   const findings = [];
   const childProfile = profile?.instructions?.children_book_profile || null;
-  const audienceFit = evaluateAudienceFit(text, profile?.audience);
+  const manuscript = chapters.map(chapter => String(chapter.content ?? chapter.text ?? '').trim()).join('\n\n');
+  const audienceFit = evaluateAudienceFit(manuscript, profile?.audience);
   const genomeSignals = {
     source_unit_count: chapters.length,
-    total_words: text.split(/\s+/).filter(Boolean).length,
+    total_words: manuscript.split(/\s+/).filter(Boolean).length,
     audience: profile?.audience || null,
     medium: profile?.medium || null,
     child_profile_active: Boolean(childProfile)
   };
 
+  const emptyUnits = chapters.filter(chapter => !String(chapter.content ?? chapter.text ?? '').trim());
+  if (emptyUnits.length) findings.push({ severity: 'critical', code: 'seed_empty_source_units', message: `${emptyUnits.length} source story unit(s) have no manuscript content.` });
   if (!chapters.length) findings.push({ severity: 'critical', code: 'seed_no_source_units', message: 'A seed needs at least one completed source story unit.' });
   if (!profile) findings.push({ severity: 'critical', code: 'seed_missing_creative_profile', message: 'Seed cannot be validated without a Creative Profile.' });
   if (childProfile && chapters.length < 1) findings.push({ severity: 'critical', code: 'seed_children_book_incomplete', message: 'Children’s-book seed needs story units before conversion.' });
@@ -118,6 +121,7 @@ function validateLindymodeSeed(profile, chapters, text) {
 
   return {
     stage: 'lindymode_validation',
+    status: findings.some(finding => finding.severity === 'critical') ? 'blocked' : 'completed',
     passed: !findings.some(finding => finding.severity === 'critical'),
     preset: childProfile || profile?.instructions || null,
     findings,
@@ -127,12 +131,13 @@ function validateLindymodeSeed(profile, chapters, text) {
 }
 
 function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
+  if (!lindymodeValidation.passed) return { stage: 'ooda_decision', status: 'not_run', passed: false, decision_id: null, action: null, readiness: null, confidence_score: null, reasons: [], blockers: [], reason: 'lindymode_seed_validation_failed' };
   const decision = persistDecision(db, evaluateWorkspace(db, workspaceId));
   const blockers = [];
-  if (!lindymodeValidation.passed) blockers.push('lindymode_seed_validation_failed');
   if (decision.action === 'BLOCK') blockers.push('ooda_blocked_source_seed');
   return {
     stage: 'ooda_decision',
+    status: blockers.length ? 'blocked' : 'completed',
     passed: blockers.length === 0,
     decision_id: decision.decision_id,
     action: decision.action,
@@ -146,11 +151,8 @@ function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
 function redteamSeedCheck(blueprintDraft, lindymodeValidation, oodaDecision) {
   const findings = [];
   const childProfile = blueprintDraft.developmental_profile;
-  if (!lindymodeValidation.passed) {
-    findings.push({ severity: 'critical', code: 'redteam_lindymode_seed_failed', message: 'Do not unlock conversions until Lindymode validates the source against its preset.' });
-  }
-  if (!oodaDecision.passed) {
-    findings.push({ severity: 'critical', code: 'redteam_ooda_seed_blocked', message: 'OODA did not clear this source as a safe seed.' });
+  if (!lindymodeValidation.passed || !oodaDecision.passed) {
+    return { stage: 'redteam_seed_check', status: 'not_run', passed: false, findings: [], challenged_at: null, reason: !lindymodeValidation.passed ? 'lindymode_seed_validation_failed' : 'ooda_seed_blocked' };
   }
   if (!blueprintDraft.beats?.length) {
     findings.push({ severity: 'critical', code: 'redteam_no_adaptation_beats', message: 'Seed has no beat map to continue from.' });
@@ -163,6 +165,7 @@ function redteamSeedCheck(blueprintDraft, lindymodeValidation, oodaDecision) {
   }
   return {
     stage: 'redteam_seed_check',
+    status: findings.some(finding => finding.severity === 'critical') ? 'blocked' : 'completed',
     passed: !findings.some(finding => finding.severity === 'critical'),
     findings,
     challenged_at: Date.now()
@@ -198,11 +201,38 @@ function continuationOptions(blueprint, seedGate) {
 
 function hydrateBlueprint(row) {
   if (!row) return null;
-  return {
-    ...row,
-    blueprint: parseJson(row.blueprint_json, {}),
-    validation: parseJson(row.validation_json, {})
-  };
+  const blueprint = parseJson(row.blueprint_json, {}) || {};
+  const validation = parseJson(row.validation_json, {}) || {};
+  const gate = blueprint.seed_gate;
+  const recordedGate = validation.seed_gate;
+  const stages = ['lindymode_validation', 'ooda_decision', 'redteam_seed_check'];
+  function hasCompletePhaseEvidence(candidate) {
+    return candidate?.status === 'conversion_ready' &&
+      candidate.conversion_ready === true &&
+      stages.every(stage => candidate[stage]?.status === 'completed' && candidate[stage]?.passed === true) &&
+      typeof candidate.ooda_decision.decision_id === 'string' && candidate.ooda_decision.decision_id.length > 0 &&
+      Number.isFinite(candidate.redteam_seed_check.challenged_at) && candidate.redteam_seed_check.challenged_at > 0;
+  }
+  const claimsReady = validation.passed === true || gate?.conversion_ready === true ||
+    gate?.status === 'conversion_ready' || recordedGate?.conversion_ready === true ||
+    (Array.isArray(blueprint.continuation_options) && blueprint.continuation_options.length > 0);
+  if (claimsReady && !(validation.passed === true && hasCompletePhaseEvidence(gate) &&
+      hasCompletePhaseEvidence(recordedGate) &&
+      gate.ooda_decision.decision_id === recordedGate.ooda_decision.decision_id &&
+      gate.redteam_seed_check.challenged_at === recordedGate.redteam_seed_check.challenged_at)) {
+    const blockedGate = { ...gate, status: 'requires_revalidation', conversion_ready: false };
+    return {
+      ...row,
+      blueprint: { ...blueprint, seed_gate: blockedGate, continuation_options: [],
+        proof: { ...blueprint.proof, validated_seed_source: false } },
+      validation: { ...validation, passed: false, status: 'requires_revalidation', seed_gate: blockedGate,
+        findings: [...(Array.isArray(validation.findings) ? validation.findings : []), {
+          severity: 'critical', code: 'seed_phase_evidence_missing_or_inconsistent',
+          message: 'Rebuild the seed to obtain consistent Lindymode, OODA and Redteam phase receipts.'
+        }] }
+    };
+  }
+  return { ...row, blueprint, validation };
 }
 
 function hydrateConversion(row) {
@@ -222,7 +252,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
   const profile = creativeProfileContext(db, sourceWorkspaceId);
   const genome = getStoryGenome(db, sourceWorkspaceId) || buildStoryGenome(db, sourceWorkspaceId);
   const fullText = sourceText(chapters);
-  const lindymodeValidation = validateLindymodeSeed(profile, chapters, fullText);
+  const lindymodeValidation = validateLindymodeSeed(profile, chapters);
   const childProfile = profile?.instructions?.children_book_profile || getChildrenBookProfile(profile?.audience, profile?.medium);
   const now = Date.now();
   const existing = db.prepare('SELECT blueprint_id FROM story_blueprints WHERE source_workspace_id=?').get(sourceWorkspaceId);
@@ -238,6 +268,11 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
     story_kind: profile?.story_kind || story.genre || 'other',
     emotional_effect: profile?.emotional_effect || 'mixed',
     developmental_profile: childProfile,
+    source_genome: {
+      workspace_id: sourceWorkspaceId,
+      version: Number(genome.version),
+      genome_hash: genome.genome_hash
+    },
     canon: genome,
     characters: extractNames(fullText).map(name => ({ name, source: 'heuristic', preserve: true })),
     beats: pageOrChapterBeats(chapters),
@@ -321,6 +356,8 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
       lindymode_validated: lindymodeValidation.passed,
       ooda_cleared: oodaDecision.passed,
       redteam_cleared: redteam.passed,
+      phase_statuses: { lindymode_validation: lindymodeValidation.status, ooda_decision: oodaDecision.status, redteam_seed_check: redteam.status },
+      ooda_decision_id: oodaDecision.decision_id,
       continuation_options: blueprint.continuation_options.map(option => option.target_medium)
     }
   });
@@ -352,6 +389,58 @@ export function getBlueprintContinuationOptions(db, sourceWorkspaceId) {
   };
 }
 
+function resolveSourceGenomeRef(db, sourceWorkspaceId, blueprint) {
+  const declaredWorkspaceId = String(blueprint.source_genome?.workspace_id || '').trim();
+  if (declaredWorkspaceId && declaredWorkspaceId !== sourceWorkspaceId) {
+    throw new Error('Blueprint source Genome workspace does not match the source workspace.');
+  }
+
+  const current = getStoryGenome(db, sourceWorkspaceId);
+  if (!current) throw new Error('Source Genome is missing.');
+
+  const requestedVersion = Number(
+    blueprint.source_genome?.version
+    || blueprint.canon?.version
+    || 0
+  );
+  const requestedHash = String(
+    blueprint.source_genome?.genome_hash
+    || blueprint.canon?.genome_hash
+    || ''
+  ).trim();
+
+  if (!Number.isInteger(requestedVersion) || requestedVersion < 1) {
+    throw new Error('Blueprint is missing a valid source Genome version. Rebuild the blueprint before conversion.');
+  }
+
+  if (requestedVersion === Number(current.version)) {
+    if (requestedHash && requestedHash !== current.genome_hash) {
+      throw new Error('Blueprint source Genome hash does not match the current immutable Genome snapshot.');
+    }
+    return {
+      workspace_id: sourceWorkspaceId,
+      version: Number(current.version),
+      genome_hash: current.genome_hash
+    };
+  }
+
+  const historical = getStoryGenomeVersion(db, sourceWorkspaceId, requestedVersion);
+  if (!historical) {
+    throw new Error(
+      `Blueprint source Genome v${requestedVersion} has no immutable historical snapshot. Rebuild the blueprint before conversion.`
+    );
+  }
+  if (requestedHash && requestedHash !== historical.genome_hash) {
+    throw new Error('Blueprint source Genome hash does not match immutable history.');
+  }
+
+  return {
+    workspace_id: sourceWorkspaceId,
+    version: Number(historical.version),
+    genome_hash: historical.genome_hash
+  };
+}
+
 function conversionPlan(blueprint, targetMedium) {
   const beatCount = blueprint.beats?.length || 1;
   const map = {
@@ -370,6 +459,11 @@ function conversionPlan(blueprint, targetMedium) {
   return {
     target_medium: targetMedium,
     source_blueprint_id: blueprint.blueprint_id,
+    source_genome: blueprint.source_genome || {
+      workspace_id: blueprint.source_workspace_id,
+      version: Number(blueprint.canon?.version || 0),
+      genome_hash: blueprint.canon?.genome_hash || null
+    },
     length: selected.length,
     unit: selected.unit,
     structure: selected.structure,
@@ -392,12 +486,15 @@ function conversionPlan(blueprint, targetMedium) {
   };
 }
 
-function createConvertedWorkspace(db, blueprint, plan, targetMedium) {
+function createConvertedWorkspace(db, blueprint, plan, targetMedium, ownership) {
   const targetTitle = `${blueprint.title} — ${targetMedium.replaceAll('_', ' ')}`;
   const targetWorkspaceId = Story.create(db, {
     title: targetTitle,
     genre: blueprint.story_kind,
-    pitch: `Adaptation of ${blueprint.title}: ${blueprint.pitch || blueprint.conversion_rules?.preserve?.join(', ')}`
+    pitch: `Adaptation of ${blueprint.title}: ${blueprint.pitch || blueprint.conversion_rules?.preserve?.join(', ')}`,
+    tenant_id: ownership.tenant_id,
+    actor_id: ownership.actor_id,
+    role: ownership.role || 'creator'
   });
 
   upsertCreativeProfile(db, targetWorkspaceId, {
@@ -445,6 +542,11 @@ export function convertBlueprint(db, sourceWorkspaceId, targetMedium) {
   ensureBlueprintSchema(db);
   const target = String(targetMedium || '').toLowerCase();
   if (!BLUEPRINT_TARGETS.includes(target)) throw new Error(`Unsupported blueprint target: ${target}.`);
+  const sourceStory = Story.get(db, sourceWorkspaceId);
+  if (!sourceStory) throw new Error('Source workspace not found.');
+  if (!sourceStory.tenant_id || !sourceStory.created_by_actor_id) {
+    throw new Error('Source workspace ownership must be migrated before conversion.');
+  }
   const row = getStoryBlueprint(db, sourceWorkspaceId) || buildStoryBlueprint(db, sourceWorkspaceId);
   if (!row.validation.passed || !row.blueprint.seed_gate?.conversion_ready) {
     throw new Error('Seed is not conversion-ready. Required order: Book → Lindymode Validation → OODA → Redteam Seed Check → Convert.');
@@ -452,8 +554,13 @@ export function convertBlueprint(db, sourceWorkspaceId, targetMedium) {
   const blueprint = row.blueprint;
   const option = (blueprint.continuation_options || []).find(item => item.target_medium === target);
   if (!option) throw new Error(`Target ${target} is not unlocked for this seed.`);
-  const plan = conversionPlan(blueprint, target);
-  const targetWorkspaceId = createConvertedWorkspace(db, blueprint, plan, target);
+  const sourceGenome = resolveSourceGenomeRef(db, sourceWorkspaceId, blueprint);
+  const plan = conversionPlan({ ...blueprint, source_genome: sourceGenome }, target);
+  const targetWorkspaceId = createConvertedWorkspace(db, blueprint, plan, target, {
+    tenant_id: sourceStory.tenant_id,
+    actor_id: sourceStory.created_by_actor_id,
+    role: 'creator'
+  });
   const conversionId = `conversion_${randomUUID()}`;
   const now = Date.now();
   const validation = {
@@ -468,7 +575,12 @@ export function convertBlueprint(db, sourceWorkspaceId, targetMedium) {
       { check: 'ooda_seed_cleared', passed: blueprint.seed_gate.ooda_decision.passed },
       { check: 'redteam_seed_checked', passed: blueprint.seed_gate.redteam_seed_check.passed },
       { check: 'canon_preservation_rules_attached', passed: true },
-      { check: 'child_development_profile_preserved', passed: Boolean(blueprint.developmental_profile) }
+      { check: 'child_development_profile_preserved', passed: Boolean(blueprint.developmental_profile) },
+      { check: 'source_ownership_preserved', passed: true },
+      {
+        check: 'source_genome_bound',
+        passed: Boolean(plan.source_genome?.workspace_id && plan.source_genome?.version && plan.source_genome?.genome_hash)
+      }
     ]
   };
 
@@ -483,7 +595,14 @@ export function convertBlueprint(db, sourceWorkspaceId, targetMedium) {
     workspace_id: sourceWorkspaceId,
     mode: 'story_blueprint',
     event_type: 'story_blueprint.converted_after_seed_gate',
-    payload: { conversion_id: conversionId, blueprint_id: row.blueprint_id, target_medium: target, target_workspace_id: targetWorkspaceId }
+    payload: {
+      conversion_id: conversionId,
+      blueprint_id: row.blueprint_id,
+      target_medium: target,
+      target_workspace_id: targetWorkspaceId,
+      source_genome_version: plan.source_genome?.version || null,
+      source_genome_hash: plan.source_genome?.genome_hash || null
+    }
   });
   log(db, {
     workspace_id: targetWorkspaceId,
