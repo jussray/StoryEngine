@@ -9,12 +9,17 @@ import { dirname } from 'node:path';
 
 import db from './config/db.js';
 import { createRouter } from './lib/miniRouter.js';
-import { requestContext, requireAuth, enforceWorkspaceAccess, securitySnapshot } from './lib/securityContext.js';
-import { startOODALoop } from './lib/oodaProcessor.js';
+import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
+import { enforcePageAccess } from './lib/pageGuard.js';
+import { resolvePublicPath } from './lib/staticPath.js';
+import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
+import { filterOodaRecordsForIdentity, startOODALoop } from './lib/oodaProcessor.js';
 import { startRuntimeScheduler } from './lib/runtimeDispatcher.js';
 import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
+import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
+import authSessionRoutes, { isLocalAccountLogin } from './routes/authSession.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -22,7 +27,7 @@ import chapterMaintenanceRoutes from './routes/chapterMaintenance.js';
 import movieRoutes from './routes/movie.js';
 import eventsRoutes from './routes/events.js';
 import lindymodeRoutes from './routes/lindymode.js';
-import oodaRoutes from './routes/ooda.js';
+import oodaRoutes, { requireOodaIncidentStreamAdmin } from './routes/ooda.js';
 import decisionRoutes from './routes/decision.js';
 import learningRoutes from './routes/learning.js';
 import recoveryRoutes from './routes/recovery.js';
@@ -46,23 +51,52 @@ import ipGrowthRoutes from './routes/ipGrowth.js';
 import ipStudioRoutes from './routes/ipStudio.js';
 import campaignStudioRoutes from './routes/campaignStudio.js';
 import bootstrapEngineRoutes from './routes/bootstrapEngine.js';
+import ipSeedRoutes from './routes/ipSeed.js';
+import artifactRoutes from './routes/artifacts.js';
+import revenueRoutes from './routes/revenue.js';
+import syncAvenueRoutes from './routes/syncAvenue.js';
+import videoEngineRoutes from './routes/videoEngine.js';
+import imageEngineRoutes from './routes/imageEngine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 const API_MAX_BODY_BYTES = Number(process.env.API_MAX_BODY_BYTES || 2 * 1024 * 1024);
+const RUNTIME_IDENTITY = runtimeIdentitySnapshot();
+const EXTERNAL_AUTHORITY_PATHS = new Set(['/api/revenue/stripe/webhook']);
+const DOCUMENT_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'"
+].join('; ');
 
-const MIME = {
-  '.html': 'text/html',
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.ico': 'image/x-icon'
-};
+// Configure durable auth before accepting any session-bearing request.
+configureSessionStore(db);
 
 const router = createRouter({ maxBodyBytes: API_MAX_BODY_BYTES });
 router.use('/api', requestContext);
-router.use('/api', requireAuth);
-router.use('/api', enforceWorkspaceAccess);
+router.use('/api', (req, res, next) => {
+  req.db = db;
+  next();
+});
+router.use('/api', (req, res, next) => {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
+  return requireAuth(req, res, next);
+});
+router.use('/api', (req, res, next) => {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
+  return enforceWorkspaceAccess(req, res, next);
+});
+router.use('/api/control-room', enforceOperatorApiBoundary);
+authSessionRoutes(router);
 storyRoutes(router, db);
 outlineRoutes(router, db);
 chapterRoutes(router, db);
@@ -94,8 +128,14 @@ ipGrowthRoutes(router, db);
 ipStudioRoutes(router, db);
 campaignStudioRoutes(router, db);
 bootstrapEngineRoutes(router, db);
+ipSeedRoutes(router, db);
+artifactRoutes(router, db);
+revenueRoutes(router, db);
+syncAvenueRoutes(router, db);
+videoEngineRoutes(router, db);
+imageEngineRoutes(router, db);
 
-const oodaClients = new Set();
+const oodaClients = new Map();
 let latestIncidents = [];
 
 function sendSse(res, name, data) {
@@ -103,12 +143,23 @@ function sendSse(res, name, data) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
+function workspaceIdentitySnapshot(identity = {}) {
+  return {
+    workspace_ids: Array.isArray(identity?.workspace_ids)
+      ? identity.workspace_ids.map(String)
+      : []
+  };
+}
+
 function broadcastIncidents(incidents) {
   latestIncidents = incidents;
-  for (const res of oodaClients) sendSse(res, 'incidents', incidents);
+  for (const [res, identity] of oodaClients) {
+    sendSse(res, 'incidents', filterOodaRecordsForIdentity(incidents, identity));
+  }
 }
 
 function openOodaStream(req, res) {
+  const identity = workspaceIdentitySnapshot(req.auth);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-store',
@@ -116,8 +167,8 @@ function openOodaStream(req, res) {
     'X-Accel-Buffering': 'no'
   });
   sendSse(res, 'heartbeat', { t: Date.now(), request_id: req.request_id });
-  sendSse(res, 'incidents', latestIncidents);
-  oodaClients.add(res);
+  sendSse(res, 'incidents', filterOodaRecordsForIdentity(latestIncidents, identity));
+  oodaClients.set(res, identity);
   req.on('close', () => oodaClients.delete(res));
 }
 
@@ -135,7 +186,10 @@ function serveStatic(filePath, ext, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (ext === '.html') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', DOCUMENT_CSP);
     const html = readFileSync(filePath, 'utf8');
     const injected = html.includes('/l99_auth.js')
       ? html
@@ -144,13 +198,30 @@ function serveStatic(filePath, ext, res) {
     res.end(injected);
     return;
   }
-
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'text/plain' });
+  res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
   res.end(readFileSync(filePath));
 }
 
 const server = createServer((req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
+
+  if (url.pathname === '/healthz') {
+    setPublicSecurityHeaders(res, 'application/json; charset=utf-8');
+    res.writeHead(200);
+    res.end(JSON.stringify({
+      status: 'ok',
+      service: RUNTIME_IDENTITY.service,
+      release_sha: RUNTIME_IDENTITY.release_sha
+    }));
+    return;
+  }
+
+  if (url.pathname === '/runtime-identity') {
+    setPublicSecurityHeaders(res, 'application/json; charset=utf-8');
+    res.writeHead(200);
+    res.end(JSON.stringify(RUNTIME_IDENTITY));
+    return;
+  }
 
   if (url.pathname === '/guardrails') {
     setPublicSecurityHeaders(res, 'text/html; charset=utf-8');
@@ -167,7 +238,7 @@ const server = createServer((req, res) => {
   }
 
   if (url.pathname === '/api/ooda/incidents') {
-    requestContext(req, res, () => requireAuth(req, res, () => openOodaStream(req, res)));
+    requestContext(req, res, () => requireAuth(req, res, () => requireOodaIncidentStreamAdmin(req, res, () => openOodaStream(req, res))));
     return;
   }
 
@@ -177,12 +248,29 @@ const server = createServer((req, res) => {
   }
 
   let urlPath = req.url.split('?')[0];
-  if (urlPath === '/') urlPath = '/story_engine.html';
-  const filePath = join(__dirname, 'public', urlPath);
+  if (urlPath === '/') urlPath = '/front_door.html';
 
-  if (existsSync(filePath)) {
-    serveStatic(filePath, extname(filePath), res);
-  } else {
+  const filePath = resolvePublicPath(join(__dirname, 'public'), urlPath);
+  if (!filePath) {
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
+  const ext = extname(filePath);
+
+  if (ext === '.html' || ext === '.js') {
+    enforcePageAccess(urlPath, req, res, () => {
+      if (existsSync(filePath)) serveStatic(filePath, ext, res);
+      else {
+        res.writeHead(404);
+        res.end('Not found');
+      }
+    });
+    return;
+  }
+
+  if (existsSync(filePath)) serveStatic(filePath, ext, res);
+  else {
     res.writeHead(404);
     res.end('Not found');
   }
@@ -192,7 +280,13 @@ server.requestTimeout = Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 120_000);
 server.headersTimeout = Number(process.env.HTTP_HEADERS_TIMEOUT_MS || 15_000);
 server.keepAliveTimeout = Number(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || 5_000);
 
-startOODALoop(db, 30_000, incidents => {
+// Browser fixtures are inserted after startup; only the test process can
+// shorten the polling interval. Production keeps its original cadence.
+const testOodaInterval = Number(process.env.OODA_INTERVAL_MS);
+const oodaInterval = process.env.NODE_ENV === 'test' && Number.isFinite(testOodaInterval)
+  ? Math.max(250, Math.min(30_000, testOodaInterval))
+  : 30_000;
+startOODALoop(db, oodaInterval, incidents => {
   console.log(`[OODA] Active incidents: ${incidents.length}`);
   broadcastIncidents(incidents);
 });
@@ -205,27 +299,19 @@ startRuntimeScheduler(db, {
 server.listen(PORT, () => {
   const llmSnapshot = llmRoutingSnapshot();
   console.log(`L99 Story Engine running at http://localhost:${PORT}`);
+  console.log('Runtime identity:', JSON.stringify(RUNTIME_IDENTITY));
   console.log('Security snapshot:', JSON.stringify(securitySnapshot()));
   console.log(`API body limit: ${API_MAX_BODY_BYTES} bytes`);
   console.log('LLM routing:', JSON.stringify(llmSnapshot));
   console.log(`LLM client started at: ${new Date(llmSnapshot.client_started_at).toISOString()} (${llmSnapshot.circuit_state_scope})`);
+  console.log('Creator entry point: http://localhost:' + PORT + '/ → /front_door.html');
+  console.log('Operator entry point: http://localhost:' + PORT + '/control_room.html (administrator session required)');
   console.log('L99 OS Alpha entry point: http://localhost:' + PORT + '/story_engine.html');
   console.log('Public guardrails: http://localhost:' + PORT + '/guardrails');
   console.log('OODA SSE: GET /api/ooda/incidents for authenticated live incidents.');
-  console.log('Series Continuity Audit API: POST /api/audit/series-continuity');
-  console.log('Creative Profiles: http://localhost:' + PORT + '/creative_profile.html');
-  console.log('Control Room: http://localhost:' + PORT + '/control_room.html');
-  console.log('Performance Dashboard: http://localhost:' + PORT + '/performance_dashboard.html');
-  console.log('L99 Studio: http://localhost:' + PORT + '/studio.html');
-  console.log('IP Studio: http://localhost:' + PORT + '/ip_studio.html');
-  console.log('Campaign Studio: http://localhost:' + PORT + '/campaign_studio.html');
-  console.log('Story Memory API: GET /api/memory/:workspace_id');
-  console.log('Assist Mode: GET /api/assist/options');
-  console.log('Audience lenses: GET /api/audience-lenses');
-  console.log('Story Blueprint conversions: GET /api/blueprints/options');
-  console.log('Validation Seed Assets: GET /api/validation-seeds/options');
-  console.log('IP Growth Engine: GET /api/ip-growth/overview');
-  console.log('IP Studio: GET /api/ip-studio/options');
-  console.log('Campaign Studio: GET /api/campaign-studio/options');
   console.log('Founder Economics: GET /api/bootstrap-engine/overview');
+  console.log('IP Seed Memory Graph: GET /api/ip-seeds/overview');
+  console.log('Artifacts: GET /api/workspaces/:workspace_id/artifacts');
+  console.log('Video Engine: GET /api/video-engine/options');
+  console.log('Business metrics: GET /api/performance/business/:workspace_id');
 });

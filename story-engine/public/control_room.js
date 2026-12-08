@@ -15,17 +15,34 @@ async function api(path, options={}){
 function statusClass(value){
   const text=String(value||'').toLowerCase();
   if(text.includes('block')||text.includes('error')||text.includes('fail')||text.includes('critical')) return 'red';
-  if(text.includes('warn')||text.includes('watch')||text.includes('planned')||text.includes('queued')) return 'gold';
+  if(text.includes('warn')||text.includes('watch')||text.includes('planned')||text.includes('queued')||text.includes('unknown')) return 'gold';
   return 'green';
 }
 
 function money(value){ return new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(Number(value||0)); }
 
+function aggregateReleaseGate(workspaces){
+  if(!Array.isArray(workspaces)||workspaces.length===0) return 'UNKNOWN';
+  const statuses=workspaces.map(item=>String(item?.release_gate_status||'UNKNOWN').toUpperCase());
+  if(statuses.includes('BLOCKED')) return 'BLOCKED';
+  if(statuses.some(status=>!['READY','WARNING'].includes(status))) return 'UNKNOWN';
+  if(statuses.includes('WARNING')) return 'WARNING';
+  return 'READY';
+}
+
+function runtimeHealth(overview){
+  const runs=Number(overview?.runtime_runs||0);
+  if(runs<=0) return 'Unknown';
+  if(Number(overview?.runtime_failures||0)>0) return 'Degraded';
+  if(Number(overview?.running_dispatches||0)>0) return 'Running';
+  return 'Healthy';
+}
+
 function renderStats(data){
-  const memory=data.memory||{}; const overview=data.overview||{};
-  const confidence=memory.confidence_trend?.at(-1)?.confidence_after??data.workspaces?.[0]?.confidence_score??0;
-  const gate=data.workspaces?.some(x=>x.release_gate_status==='BLOCKED')?'BLOCKED':data.workspaces?.some(x=>x.release_gate_status==='WARNING')?'WARNING':'READY';
-  const runtime=overview.runtime_failures?'Degraded':overview.running_dispatches?'Running':'Healthy';
+  const memory=data.memory||{}; const overview=data.overview||{}; const workspaces=Array.isArray(data.workspaces)?data.workspaces:[];
+  const confidence=memory.confidence_trend?.at(-1)?.confidence_after??workspaces[0]?.confidence_score??0;
+  const gate=aggregateReleaseGate(workspaces);
+  const runtime=runtimeHealth(overview);
   const cards=[
     ['Workspace Health',`${Math.round(confidence)}%`,confidence>=75?'green':'gold',`${overview.workspaces||0} workspaces`],
     ['Story Drift',memory.story_drift_count||0,memory.story_drift_count?'red':'teal','Unresolved genome conflicts'],
@@ -109,8 +126,26 @@ function renderConfidence(data){
   $('confidenceChart').innerHTML=values.length?values.map(v=>`<div class="chart-bar" title="${v}%" style="height:${Math.max(4,Math.min(100,v))}%"></div>`).join(''):'<div class="empty">No trend data.</div>';
 }
 
+function renderSeedReceipts(data){
+  const rows=Array.isArray(data.seed_validation_receipts)?data.seed_validation_receipts:[];
+  $('seedReceiptCount').textContent=rows.length+' observed receipt'+(rows.length===1?'':'s');
+  const target=$('seedReceipts');
+  target.replaceChildren();
+  if(!rows.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='No observed seed evidence.';target.append(empty);return;}
+  const labels={lindymode_validation:'Lindymode',ooda_decision:'OODA',redteam_seed_check:'Redteam'};
+  for(const receipt of rows){
+    const row=document.createElement('div');row.className='row';
+    const title=document.createElement('div');title.className='row-title '+(receipt.status==='conversion_ready'?'green':statusClass(receipt.status));
+    title.textContent=receipt.status==='conversion_ready'?'Conversion-ready at observation':String(receipt.status||'unknown').replaceAll('_',' ');
+    const phase=document.createElement('div');phase.className='row-meta';
+    phase.textContent=Object.entries(labels).map(([key,label])=>label+': '+String(receipt.phases?.[key]||'unknown').replaceAll('_',' ')).join(' · ');
+    const meta=document.createElement('div');meta.className='row-meta';meta.textContent=String(receipt.workspace_id)+' · '+new Date(receipt.observed_at).toLocaleString();
+    row.append(title,phase,meta);target.append(row);
+  }
+}
+
 function render(data){
-  renderStats(data); renderBrain(data); renderOperator(data); renderAlerts(data); renderIncidents(data); renderPipeline(data); renderWorkspaces(data); renderLessons(data); renderConfidence(data);
+  renderStats(data); renderBrain(data); renderSeedReceipts(data); renderOperator(data); renderAlerts(data); renderIncidents(data); renderPipeline(data); renderWorkspaces(data); renderLessons(data); renderConfidence(data);
   $('updated').textContent=`Updated ${new Date(data.control_room_generated_at||data.generated_at).toLocaleString()}`;
 }
 

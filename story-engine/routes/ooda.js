@@ -1,7 +1,8 @@
 // routes/ooda.js
 
 import { json } from '../lib/miniRouter.js';
-import { collectActiveIncidents } from '../lib/oodaProcessor.js';
+import { requireRole, requireGlobalAdministrator } from '../lib/securityContext.js';
+import { collectActiveIncidents, filterOodaRecordsForIdentity } from '../lib/oodaProcessor.js';
 
 function parsePayload(value) {
   try {
@@ -11,15 +12,18 @@ function parsePayload(value) {
   }
 }
 
+// Shared with server.js because the live incident SSE endpoint bypasses miniRouter.
+export const requireOodaIncidentStreamAdmin = requireGlobalAdministrator;
+
 export default function oodaRoutes(router, db) {
-  router.get('/api/ooda/snapshot', (req, res) => {
+  router.get('/api/ooda/snapshot', requireGlobalAdministrator, (req, res) => {
     json(res, 200, {
       generated_at: Date.now(),
-      incidents: collectActiveIncidents(db)
+      incidents: filterOodaRecordsForIdentity(collectActiveIncidents(db), req.auth)
     });
   });
 
-  router.get('/api/ooda/timeline/:correlation_id', (req, res) => {
+  router.get('/api/ooda/timeline/:correlation_id', requireGlobalAdministrator, (req, res) => {
     const correlationId = req.params.correlation_id;
 
     const incidents = db.prepare(`
@@ -59,7 +63,8 @@ export default function oodaRoutes(router, db) {
       payload: parsePayload(row.payload)
     }));
 
-    const timeline = [...incidents, ...events].sort((a, b) => a.created_at - b.created_at);
+    const timeline = filterOodaRecordsForIdentity([...incidents, ...events], req.auth)
+      .sort((a, b) => a.created_at - b.created_at);
     json(res, 200, { correlation_id: correlationId, timeline });
   });
 }
