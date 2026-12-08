@@ -86,6 +86,35 @@ function ensureUniverseLink(workspaceId) {
   link.href = `/story_universe.html?workspace_id=${encodeURIComponent(workspaceId)}`;
 }
 
+function syncWritingRoomLink(run) {
+  const links = document.querySelector('.links');
+  if (!links) return;
+
+  let link = document.getElementById('writingRoomLink');
+  const humanLed = Boolean(
+    run?.workspace_id && run?.run_id && ['writer_active', 'co_writer_ready'].includes(run.status)
+  );
+
+  if (!humanLed) {
+    link?.remove();
+    return;
+  }
+
+  if (!link) {
+    link = document.createElement('a');
+    link.id = 'writingRoomLink';
+    link.textContent = 'Writing Room';
+    link.dataset.testid = 'writing-room-link';
+    links.prepend(link);
+  }
+
+  const params = new URLSearchParams({
+    workspace_id: run.workspace_id,
+    run_id: run.run_id
+  });
+  link.href = `/chapters.html?${params.toString()}`;
+}
+
 function ensureArtifactLink(artifact) {
   const artifactId = artifact?.artifact_id;
   const runHead = document.querySelector('.run-head > div:last-child');
@@ -134,6 +163,7 @@ function renderRun(run) {
   currentRunId = run.run_id;
   enterStudioMode();
   ensureUniverseLink(run.workspace_id);
+  syncWritingRoomLink(run);
   ensureArtifactLink(run.artifact);
   $('runPanel').classList.remove('hidden');
   $('runTitle').textContent = run.intent?.title || 'Story in progress';

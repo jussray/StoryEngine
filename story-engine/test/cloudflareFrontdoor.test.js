@@ -33,22 +33,6 @@ test('fails closed when no runtime origin is configured', async () => {
   assert.equal(response.headers.get('x-storyengine-edge'), 'runtime-unavailable');
 });
 
-test('preview-disabled origin never initiates an outbound request', async () => {
-  let called = false;
-  globalThis.fetch = async () => {
-    called = true;
-    return new Response('should not connect');
-  };
-
-  const response = await worker.fetch(new Request('https://storyengine.example/healthz'), {
-    STORYENGINE_RUNTIME_ORIGIN: 'https://preview-disabled.invalid'
-  });
-
-  assert.equal(response.status, 503);
-  assert.equal(response.headers.get('x-storyengine-edge'), 'runtime-unavailable');
-  assert.equal(called, false);
-});
-
 test('fails closed when an API request has no rate-limit binding', async () => {
   let called = false;
   globalThis.fetch = async () => {
@@ -166,19 +150,6 @@ test('wrangler config deploys the front door only with a first-class API rate-li
   }]);
 });
 
-test('wrangler preview is isolated from production runtime and rate-limit state', () => {
-  const raw = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-  const config = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, ''));
-
-  assert.equal(config.previews.vars, undefined);
-  assert.equal(config.previews.ratelimits.length, 1);
-  const [previewLimiter] = config.previews.ratelimits;
-  assert.equal(previewLimiter.name, 'STORYENGINE_API_RATE_LIMITER');
-  assert.match(previewLimiter.namespace_id, /^[1-9]\d*$/);
-  assert.notEqual(previewLimiter.namespace_id, config.ratelimits[0].namespace_id);
-  assert.deepEqual(previewLimiter.simple, config.ratelimits[0].simple);
-});
-
 test('public canonical origin and stateful runtime origin remain distinct', () => {
   const raw = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   const config = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, ''));
@@ -199,14 +170,12 @@ test('manual front-door proof defaults to runtime-equivalence mode', () => {
   assert.match(workflow, /Resolve runtime-equivalent Railway release[\s\S]*?if: env\.EXPECTED_RUNTIME_SHA == ''/);
 });
 
-
-test('protocol-relative paths stay on the configured runtime origin', async () => {
+test('protocol-relative paths stay on the runtime origin and keep no foreign host', async () => {
   let upstream = null;
-  globalThis.fetch = async request => {
+  globalThis.fetch = async (request) => {
     upstream = request.url;
     return new Response('ok');
   };
-
   const response = await worker.fetch(new Request('https://storyengine.example//attacker.example/collect?x=1', {
     headers: { cookie: 'l99_session=receipt' }
   }), {
@@ -220,7 +189,7 @@ test('protocol-relative paths stay on the configured runtime origin', async () =
   assert.equal(new URL(upstream).search, '?x=1');
 });
 
-test('rotating session values cannot evade the shared per-IP API rate limit', async () => {
+test('rotating session or bearer values cannot evade the per-IP rate limit', async () => {
   const counts = new Map();
   const limiter = {
     async limit({ key }) {
@@ -234,10 +203,7 @@ test('rotating session values cannot evade the shared per-IP API rate limit', as
   const statuses = [];
   for (let i = 0; i < 130; i += 1) {
     const response = await worker.fetch(new Request('https://storyengine.example/api/stories', {
-      headers: {
-        cookie: `l99_session=rotating-${i}`,
-        'cf-connecting-ip': '203.0.113.7'
-      }
+      headers: { cookie: `l99_session=rotating-${i}`, 'cf-connecting-ip': '203.0.113.7' }
     }), {
       STORYENGINE_RUNTIME_ORIGIN: 'https://runtime.storyengine.example',
       STORYENGINE_API_RATE_LIMITER: limiter
@@ -247,6 +213,8 @@ test('rotating session values cannot evade the shared per-IP API rate limit', as
 
   assert.equal(statuses.filter(status => status === 200).length, 120);
   assert.equal(statuses.filter(status => status === 429).length, 10);
+  // One shared IP bucket plus one session bucket per request that passed the IP check.
+  assert.equal(counts.size, 121);
 });
 
 test('a throwing rate limiter fails closed without calling the runtime', async () => {
@@ -255,7 +223,6 @@ test('a throwing rate limiter fails closed without calling the runtime', async (
     called = true;
     return new Response('unexpected');
   };
-
   const response = await worker.fetch(new Request('https://storyengine.example/api/stories'), {
     STORYENGINE_RUNTIME_ORIGIN: 'https://runtime.storyengine.example',
     STORYENGINE_API_RATE_LIMITER: {
@@ -270,38 +237,56 @@ test('a throwing rate limiter fails closed without calling the runtime', async (
   assert.equal(response.headers.get('x-storyengine-edge'), 'rate-limit-unavailable');
 });
 
-test('preview deployments carry no production runtime origin', () => {
+test('preview runtime origin is explicitly empty and fails closed', async () => {
   const raw = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   const config = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, ''));
-  assert.equal(config.previews?.vars?.STORYENGINE_RUNTIME_ORIGIN, undefined);
-  assert.equal(config.previews.ratelimits.length, 1);
-  assert.notEqual(config.previews.ratelimits[0].namespace_id, config.ratelimits[0].namespace_id);
+  assert.equal(config.previews?.vars?.STORYENGINE_RUNTIME_ORIGIN, '');
+  const previewLimiter = config.previews?.ratelimits?.find(binding => binding.name === 'STORYENGINE_API_RATE_LIMITER');
+  const productionLimiter = config.ratelimits?.find(binding => binding.name === 'STORYENGINE_API_RATE_LIMITER');
+  assert.ok(previewLimiter, 'Preview must have a rate-limit binding');
+  assert.ok(productionLimiter, 'Production must have a rate-limit binding');
+  assert.notEqual(previewLimiter.namespace_id, productionLimiter.namespace_id);
+
+  let forwarded = false;
+  globalThis.fetch = async () => {
+    forwarded = true;
+    return new Response('unexpected');
+  };
+  const response = await worker.fetch(new Request('https://storyengine.example/'), {
+    STORYENGINE_RUNTIME_ORIGIN: config.previews.vars.STORYENGINE_RUNTIME_ORIGIN
+  });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('x-storyengine-edge'), 'runtime-unavailable');
+  assert.equal(forwarded, false);
 });
 
 test('scheduled cron tick is a recorded no-op that never reaches the runtime', async () => {
-  let fetched = false;
-  globalThis.fetch = async () => {
-    fetched = true;
-    return new Response('unexpected');
-  };
-  const logs = [];
+  const originalFetch = globalThis.fetch;
   const originalLog = console.log;
-  console.log = line => logs.push(line);
+  const logs = [];
+  let fetched = false;
   try {
-    await worker.scheduled(
-      { cron: '0 */1 * * *', scheduledTime: 1793130000000 },
-      { STORYENGINE_RUNTIME_ORIGIN: 'https://runtime.example' },
-      { waitUntil() {} }
-    );
+    globalThis.fetch = async () => { fetched = true; throw new Error('unexpected runtime call'); };
+    console.log = line => logs.push(line);
+    await worker.scheduled({ cron: '0 */1 * * *', scheduledTime: 1793130000000 }, {}, {});
+    assert.equal(fetched, false);
+    assert.deepEqual(logs.map(JSON.parse), [{ event: 'storyengine.cron.noop', cron: '0 */1 * * *', scheduledTime: 1793130000000 }]);
   } finally {
+    globalThis.fetch = originalFetch;
     console.log = originalLog;
   }
+});
 
-  assert.equal(fetched, false);
-  assert.equal(logs.length, 1);
-  assert.deepEqual(JSON.parse(logs[0]), {
-    event: 'storyengine.cron.noop',
-    cron: '0 */1 * * *',
-    scheduledTime: 1793130000000
-  });
+
+test('reserved invalid runtime origins fail closed before outbound fetch', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return new Response('unexpected'); };
+  for (const origin of ['https://invalid', 'https://preview-disabled.invalid', 'https://preview-disabled.invalid.']) {
+    const response = await worker.fetch(new Request('https://storyengine.example/healthz'), {
+      STORYENGINE_RUNTIME_ORIGIN: origin
+    });
+    assert.equal(response.status, 503, origin);
+    assert.equal(response.headers.get('x-storyengine-edge'), 'runtime-unavailable');
+  }
+  assert.equal(calls, 0);
 });

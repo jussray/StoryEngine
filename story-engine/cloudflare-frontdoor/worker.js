@@ -32,8 +32,10 @@ export function runtimeOrigin(env) {
   if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
     return null;
   }
-  // Preview-disabled origins must not initiate any outbound fetch even when DNS is mocked.
-  if (parsed.hostname === 'invalid' || parsed.hostname.endsWith('.invalid')) return null;
+
+  // Reserved invalid hosts must fail closed before any outbound request.
+  const hostname = parsed.hostname.replace(/\.$/, '');
+  if (hostname === 'invalid' || hostname.endsWith('.invalid')) return null;
 
   const localhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
   if (parsed.protocol === 'https:') return parsed.origin;
@@ -68,7 +70,8 @@ export async function rateLimitKey(request) {
 }
 
 // Every API request counts against its client IP. Session and bearer values are
-// client-supplied, so rotating them cannot mint a fresh primary rate-limit bucket.
+// client-supplied, so a client could otherwise mint a fresh bucket per request
+// by rotating them. The session or bearer bucket applies on top when present.
 export async function clientIpKey(request) {
   const ip = String(request.headers.get('cf-connecting-ip') || '').trim();
   return sha256(`ip:${ip || 'anonymous'}`);
@@ -99,7 +102,6 @@ async function enforceApiRateLimit(request, env) {
   } catch {
     return unavailable(503, 'StoryEngine API rate limiter is temporarily unavailable.', 'rate-limit-unavailable');
   }
-
   return null;
 }
 
@@ -114,21 +116,22 @@ export default {
     if (limited) return limited;
 
     const incoming = new URL(request.url);
-    // Set pathname/search on the trusted origin object. Concatenating a leading
-    // "//" path would otherwise become a protocol-relative URL and change host.
+    // Set the path on the origin URL rather than concatenating strings. A path
+    // starting with "//" would otherwise parse as a protocol-relative URL and send
+    // the request, cookies and authorization included, to another host.
     const target = new URL(origin);
     target.pathname = incoming.pathname;
     target.search = incoming.search;
+    if (target.origin !== origin) {
+      return unavailable(400, 'StoryEngine request path is not valid.', 'invalid-path');
+    }
 
     try {
       return await fetch(new Request(target, request));
     } catch {
       return unavailable(502, 'StoryEngine runtime is temporarily unavailable.');
-    }
-  },
-
-  // The existing hourly trigger has no product job attached. Record the tick
-  // and do nothing: no runtime call and no state mutation.
+    }  },
+  // The existing cron has no authorized workload; never forward it to runtime.
   scheduled(controller) {
     console.log(JSON.stringify({
       event: 'storyengine.cron.noop',
