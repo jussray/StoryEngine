@@ -65,6 +65,16 @@ function failedMigrationDetected(db, workspaceId) {
   return Number(row?.count || 0) > 0;
 }
 
+function releaseThresholds(options) {
+  const parse = (value, fallback, max) => {
+    if (value === undefined || value === null) return fallback;
+    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 && number <= max ? number : null;
+  };
+  return { confidenceThreshold: parse(options.confidenceThreshold, 75, 100), p99Limit: parse(options.p99Limit, 2000, Infinity) };
+}
+
 export function evaluateReleaseGate(db, workspaceId, options = {}) {
   const story = db.prepare('SELECT * FROM stories WHERE workspace_id = ?').get(workspaceId);
   if (!story) return null;
@@ -96,13 +106,13 @@ export function evaluateReleaseGate(db, workspaceId, options = {}) {
   if (migrationFailed) blockers.push('A schema migration failed within the last 24 hours.');
   if (rollbackLoop) blockers.push('Rollback loop detected in the three latest recovery attempts.');
 
-  const confidenceThreshold = Number(options.confidenceThreshold || 75);
-  const p99Limit = Number(options.p99Limit || 2000);
-  if (decision.confidence_score < confidenceThreshold) {
+  const { confidenceThreshold, p99Limit } = releaseThresholds(options);
+  if (confidenceThreshold === null || p99Limit === null) blockers.push('Invalid release thresholds.');
+  if (confidenceThreshold !== null && decision.confidence_score < confidenceThreshold) {
     warnings.push(`Confidence ${decision.confidence_score}% is below ${confidenceThreshold}%.`);
   }
   if (decision.evidence.max_drift >= 0.5) warnings.push(`High drift score: ${decision.evidence.max_drift}.`);
-  if (decision.evidence.runtime.p99 > p99Limit) warnings.push(`Runtime p99 ${decision.evidence.runtime.p99}ms exceeds ${p99Limit}ms.`);
+  if (p99Limit !== null && decision.evidence.runtime.p99 > p99Limit) warnings.push(`Runtime p99 ${decision.evidence.runtime.p99}ms exceeds ${p99Limit}ms.`);
   if (recovery && ['planned', 'awaiting_author'].includes(recovery.status)) {
     warnings.push(`Recovery validation is pending: ${recovery.status}.`);
   }
@@ -153,6 +163,7 @@ export function persistReleaseGate(db, workspaceId, operation = 'release_check',
   if (!gate) return null;
 
   const auditId = randomUUID();
+  const { confidenceThreshold, p99Limit } = releaseThresholds(options);
   const checks = [
     { name: 'creative_profile', passed: gate.metrics.creative_profile_present },
     { name: 'story_intent', passed: gate.metrics.creative_profile_complete },
@@ -163,8 +174,8 @@ export function persistReleaseGate(db, workspaceId, operation = 'release_check',
     { name: 'schema', passed: SUPPORTED_SCHEMA_VERSIONS.has(gate.metrics.schema_version || '1.0.0') },
     { name: 'migration', passed: !gate.metrics.migration_failed },
     { name: 'rollback_loop', passed: !gate.metrics.rollback_loop },
-    { name: 'confidence', passed: gate.confidence >= Number(options.confidenceThreshold || 75) },
-    { name: 'latency', passed: gate.metrics.p99 <= Number(options.p99Limit || 2000) }
+    { name: 'confidence', passed: confidenceThreshold !== null && gate.confidence >= confidenceThreshold },
+    { name: 'latency', passed: p99Limit !== null && gate.metrics.p99 <= p99Limit }
   ];
 
   db.prepare(`

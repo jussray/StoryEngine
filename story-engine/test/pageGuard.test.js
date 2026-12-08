@@ -35,7 +35,9 @@ test('creator pages include the core story flow and shared browser clients', () 
   assert.ok(CREATOR_PAGES.has('/studio.html'));
   assert.ok(CREATOR_PAGES.has('/ip_studio.html'));
   assert.ok(CREATOR_PAGES.has('/video_studio.html'));
+  assert.ok(CREATOR_PAGES.has('/makevideo_storyboard_import.js'));
   assert.ok(CREATOR_PAGES.has('/l99_auth.js'));
+  assert.ok(CREATOR_PAGES.has('/intent_router.js'));
   assert.ok(CREATOR_PAGES.has('/video_control_room.js'));
 });
 
@@ -49,8 +51,11 @@ test('operator pages include all backstage dashboards', () => {
   assert.ok(OPERATOR_PAGES.has('/release_gate.html'));
 });
 
-test('only the first-run entry and auth client are public bootstrap assets', () => {
-  assert.deepEqual([...PUBLIC_BOOTSTRAP_PAGES].sort(), ['/front_door.html', '/l99_auth.js']);
+test('only the first-run entry and bootstrap clients are public assets', () => {
+  assert.deepEqual(
+    [...PUBLIC_BOOTSTRAP_PAGES].sort(),
+    ['/front_door.html', '/intent_router.js', '/l99_auth.js']
+  );
 });
 
 test('no page appears in both creator and operator sets', () => {
@@ -60,7 +65,7 @@ test('no page appears in both creator and operator sets', () => {
 });
 
 test('public bootstrap pages remain reachable without auth deadlock', () => {
-  for (const pathname of ['/front_door.html', '/l99_auth.js']) {
+  for (const pathname of ['/front_door.html', '/l99_auth.js', '/intent_router.js']) {
     const req = { method: 'GET', headers: {} };
     const res = mockRes();
     let called = false;
@@ -137,4 +142,18 @@ test('unknown HTML and JavaScript paths fail closed', () => {
     assert.equal(called, false);
     assert.equal(res.statusCode, 404);
   }
+});
+
+test('MakeVideo import helper requires a creator session but remains readable to authorized creators', () => {
+  const unauth = mockRes();
+  let called = false;
+  assert.equal(enforcePageAccess('/makevideo_storyboard_import.js', {method:'GET',headers:{}}, unauth, () => {called=true;}),false);
+  assert.equal(called,false);
+  assert.equal(unauth.statusCode,401);
+  const session = cookieFor('creator');
+  try {
+    const res=mockRes();
+    assert.equal(enforcePageAccess('/makevideo_storyboard_import.js', {method:'GET',headers:{cookie:session.cookie}}, res,()=>{called=true;}),true);
+    assert.equal(called,true);
+  } finally { revokeSession(session.token); }
 });

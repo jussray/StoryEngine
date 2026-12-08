@@ -78,3 +78,13 @@ test('non-HTTPS or path-scoped production origins fail closed', () => {
   );
   assert.equal(pathScoped.authority, 'REJECTED');
 });
+
+test('production origin mismatch diagnostics do not disclose independently supplied origin', () => {
+  const configured = 'https://story.example.test';
+  const independentlySupplied = 'https://private.example.test';
+  const decision = evaluateProductionOriginAuthority({ productionOrigin: configured }, independentlySupplied);
+  assert.equal(decision.authority, 'REJECTED');
+  assert.deepEqual(decision.reasons, [
+    'production origin mismatch: source=https://story.example.test environment=[redacted]'
+  ]);
+});
