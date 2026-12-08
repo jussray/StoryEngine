@@ -12,6 +12,7 @@ import { buildIpSeed, getIpSeed, ipSeedOverview, proposeSeedUpdate } from '../li
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const schema = readFileSync(join(__dirname, '../db/schema.sql'), 'utf8');
+const TEST_IDENTITY = Object.freeze({ tenant_id: 'tenant-test', actor_id: 'actor-test', role: 'creator' });
 
 function createDb() {
   const db = new DatabaseSync(':memory:');
@@ -23,7 +24,8 @@ function createBook(db) {
   const workspaceId = Story.create(db, {
     title: 'Little Cloud Garden',
     genre: 'educational',
-    pitch: 'A shy cloud learns rain helps flowers grow.'
+    pitch: 'A shy cloud learns rain helps flowers grow.',
+    ...TEST_IDENTITY
   });
   upsertCreativeProfile(db, workspaceId, {
     story_vision: 'A shy cloud learns rain helps flowers grow.',
@@ -91,5 +93,18 @@ test('IP Seed records proposed updates without mutating the validated seed', () 
   assert.equal(updated.proposal.status, 'proposed');
   const refetched = getIpSeed(db, workspaceId);
   assert.ok(refetched.versions.some(version => version.change_type === 'proposed_update'));
+  db.close();
+});
+
+test('IP Seed persists only resolvable edge endpoints', () => {
+  const db = createDb();
+  const workspaceId = createBook(db);
+  const seed = buildIpSeed(db, workspaceId);
+  const persistedNodeIds = new Set(seed.nodes.map(node => node.node_id));
+  assert.ok(seed.edges.length > 0);
+  for (const edge of seed.edges) {
+    assert.ok(persistedNodeIds.has(edge.from_node_id), 'edge source ID must exist');
+    assert.ok(persistedNodeIds.has(edge.to_node_id), 'edge target ID must exist');
+  }
   db.close();
 });
