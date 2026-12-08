@@ -4,14 +4,20 @@ import { randomUUID } from 'node:crypto';
 import '../lib/sqliteTransaction.js';
 import { json } from '../lib/miniRouter.js';
 import { getMissionControlSnapshot } from '../lib/missionControl.js';
-import { storyEngineBrainSnapshot } from '../lib/storyEngineOrchestrator.js';
+import { storyEngineBrainSnapshot, bladerHealthSnapshot } from '../lib/storyEngineOrchestrator.js';
 import { getRunSummary, listRunSummaries } from '../lib/runSummary.js';
 import { ipGrowthOverview } from '../lib/ipGrowthEngine.js';
 import { ipStudioOverview } from '../lib/ipStudio.js';
 import { campaignStudioOverview } from '../lib/campaignStudio.js';
 import { founderEconomicsOverview } from '../lib/bootstrapEngine.js';
+import { ipSeedOverview } from '../lib/ipSeedMemoryGraph.js';
 import { llmRoutingSnapshot } from '../lib/llmClient.js';
-import { authSnapshot, requireRole, requireWorkspaceAccess } from '../lib/securityContext.js';
+import { authSnapshot, requireRole, requireWorkspaceAccess, requireGlobalAdministrator } from '../lib/securityContext.js';
+import {
+  ProductBuildDirectiveValidationError,
+  executeProductBuildDirective,
+  isFounderControlRoomProductController,
+} from '../lib/productBuildControl.js';
 import {
   OPERATOR_PROFILE_OPTIONS,
   getOperatorSummary,
@@ -30,6 +36,18 @@ function safeJson(value, fallback = []) {
 
 function tableExists(db, tableName) {
   return Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1`).get(tableName));
+}
+
+function withTransaction(db, callback) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = callback();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
 }
 
 function storyMemorySignals(db) {
@@ -90,7 +108,65 @@ function lineageHealth(db) {
   };
 }
 
-function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudio, founderEconomics, llm) {
+function continuityEvidenceSignals(db) {
+  if (!tableExists(db, 'stories') || !tableExists(db, 'lindymode_state') || !tableExists(db, 'lindymode_incidents')) {
+    return {
+      status: 'unknown',
+      label: 'Unknown',
+      story_count: 0,
+      evaluated_story_count: 0,
+      active_incident_count: 0,
+      critical_incident_count: 0,
+      evidence_complete: false
+    };
+  }
+
+  const storyCount = Number(db.prepare('SELECT COUNT(*) AS count FROM stories').get()?.count || 0);
+  const evaluatedStoryCount = Number(db.prepare(`
+    SELECT COUNT(DISTINCT s.workspace_id) AS count
+    FROM stories s
+    JOIN lindymode_state ls ON ls.workspace_id = s.workspace_id
+    WHERE ls.version > 0
+  `).get()?.count || 0);
+  const activeIncidentCount = Number(db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM lindymode_incidents
+    WHERE status = 'active'
+  `).get()?.count || 0);
+  const criticalIncidentCount = Number(db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM lindymode_incidents
+    WHERE status = 'active' AND severity = 'sev3'
+  `).get()?.count || 0);
+
+  let status = 'unknown';
+  let label = 'Unknown';
+  if (criticalIncidentCount > 0) {
+    status = 'critical';
+    label = 'Critical';
+  } else if (activeIncidentCount > 0) {
+    status = 'watch';
+    label = 'Needs review';
+  } else if (storyCount === 0) {
+    status = 'idle';
+    label = 'No stories';
+  } else if (evaluatedStoryCount === storyCount) {
+    status = 'ok';
+    label = 'Healthy';
+  }
+
+  return {
+    status,
+    label,
+    story_count: storyCount,
+    evaluated_story_count: evaluatedStoryCount,
+    active_incident_count: activeIncidentCount,
+    critical_incident_count: criticalIncidentCount,
+    evidence_complete: storyCount > 0 && evaluatedStoryCount === storyCount
+  };
+}
+
+function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed, continuity) {
   const running = Number(snapshot.overview?.running_dispatches || 0);
   const failed = Number(snapshot.overview?.runtime_failures || 0);
   const gateBlocked = Number(snapshot.overview?.release_gate_blocked_count || 0);
@@ -98,7 +174,9 @@ function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudi
   return [
     { key: 'story_engine', label: 'Story Engine', status: brain.active_count ? 'running' : 'ok' },
     { key: 'ghost', label: 'Ghost', status: brain.current?.current_stage === 'ghost' ? 'running' : 'ok' },
-    { key: 'lindymode', label: 'Lindymode', status: snapshot.incidents?.length ? 'watch' : 'ok' },
+    { key: 'blader', label: 'Blader', status: blader.below_threshold_count ? 'watch' : blader.last_run ? 'ok' : 'idle' },
+    { key: 'ip_seed', label: 'IP Seed', status: ipSeed.refresh_needed_count ? 'watch' : ipSeed.seed_count ? 'ready' : 'idle' },
+    { key: 'lindymode', label: 'Lindymode', status: continuity.status },
     { key: 'ooda', label: 'OODA Loop', status: 'running' },
     { key: 'redteam', label: 'Redteam', status: brain.current?.current_stage?.startsWith('redteam') ? 'running' : 'ok' },
     { key: 'runtime', label: 'Runtime', status: failed ? 'error' : running ? 'running' : 'ok' },
@@ -127,6 +205,9 @@ export function buildControlRoomOverview(db, now = Date.now()) {
   const founderEconomics = founderEconomicsOverview(db);
   const llm = llmRoutingSnapshot();
   const lineage = lineageHealth(db);
+  const continuity = continuityEvidenceSignals(db);
+  const blader = bladerHealthSnapshot(db);
+  const ipSeed = ipSeedOverview(db);
   return {
     ...snapshot,
     control_room_generated_at: now,
@@ -134,14 +215,17 @@ export function buildControlRoomOverview(db, now = Date.now()) {
     operator,
     operator_alerts: operatorAlerts,
     story_engine_brain: brain,
+    blader_health: blader,
+    ip_seed: ipSeed,
     ip_growth: ipGrowth,
     ip_studio: ipStudio,
     campaign_studio: campaignStudio,
     lineage_health: lineage,
+    continuity_health: continuity,
     founder_economics: founderEconomics,
     llm_gateway: llm,
     recent_run_summaries: runSummaries,
-    pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm)
+    pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed, continuity)
   };
 }
 
@@ -154,7 +238,7 @@ export function resolveControlRoomIncident(db, input = {}) {
   let diffChanges = 0;
   let incidentChanges = 0;
   let workspaceId = input.workspace_id || 'control-room';
-  db.transaction(() => {
+  withTransaction(db, () => {
     if (diffId) {
       if (!tableExists(db, 'memory_diffs')) throw new Error('Memory Engine is not available.');
       const diff = db.prepare('SELECT workspace_id FROM memory_diffs WHERE id=?').get(diffId);
@@ -171,7 +255,7 @@ export function resolveControlRoomIncident(db, input = {}) {
         WHERE incident_id=? AND status='active'
       `).run(`operator:${resolution}`, now, incidentId).changes || 0);
     }
-  })();
+  });
   log(db, { workspace_id: workspaceId, mode: 'control_room', event_type: 'control_room.incident_resolved', payload: { incident_id: incidentId || null, diff_id: diffId || null, resolution, actor: input.actor || null } });
   return { ok: true, incident_id: incidentId || null, diff_id: diffId || null, resolved: diffChanges + incidentChanges, resolution, resolved_at: now };
 }
@@ -198,13 +282,13 @@ function registerOperatorRoutes(router, db, basePath) {
   router.get(`${basePath}/options`, (req, res) => json(res, 200, OPERATOR_PROFILE_OPTIONS));
   router.get(basePath, (req, res) => { try { json(res, 200, getOperatorSummary(db)); } catch (error) { json(res, 500, { error: error.message }); } });
   router.put(basePath, (req, res) => {
-    requireRole('administrator')(req, res, () => {
+    requireGlobalAdministrator(req, res, () => {
       try { const profile = updateOperatorProfile(db, req.body || {}); json(res, 200, { profile, summary: getOperatorSummary(db) }); }
       catch (error) { json(res, 400, { error: error.message }); }
     });
   });
   router.post(`${basePath}/event`, (req, res) => {
-    requireRole('release_manager')(req, res, () => {
+    requireGlobalAdministrator(req, res, () => {
       try { const event = recordOperatorEvent(db, req.body || {}); json(res, 201, { event, summary: getOperatorSummary(db) }); }
       catch (error) { json(res, 400, { error: error.message }); }
     });
@@ -214,6 +298,56 @@ function registerOperatorRoutes(router, db, basePath) {
 }
 
 export default function controlRoomRoutes(router, db) {
+  // Product-build federation is a single bounded Control Room actuator. The
+  // outer /api middleware authenticates first; this route then requires the
+  // exact FCR scoped service principal instead of treating admin role alone as
+  // authority. Its receipt cannot authorize merge, deploy, or provider writes.
+  router.post('/api/control-room/product-build/execute', (req, res) => {
+    if (!isFounderControlRoomProductController(req.auth)) {
+      return json(res, 403, {
+        error: 'founder_control_room_controller_required',
+        message: 'Product Control Room execution requires the dedicated authenticated Founder Control Room service principal.',
+        request_id: req.request_id,
+      });
+    }
+
+    try {
+      const receipt = executeProductBuildDirective(db, req.body || {});
+      return json(res, 200, {
+        receipt,
+        authority: {
+          product_control_room: 'storyengine-control-room',
+          caller_tenant: req.auth?.tenant_id ?? null,
+          caller_actor: req.auth?.actor_id ?? null,
+          execution_authorized_by_directive: true,
+          merge_authorized: false,
+          deploy_authorized: false,
+          provider_mutation_authorized: false,
+          external_proof_still_required: true,
+        },
+      });
+    } catch (error) {
+      if (error instanceof ProductBuildDirectiveValidationError) {
+        return json(res, 400, {
+          error: 'invalid_product_build_directive',
+          message: error.message,
+          request_id: req.request_id,
+        });
+      }
+      console.error(JSON.stringify({
+        level: 'error',
+        event: 'product_build_execution_failed',
+        request_id: req.request_id,
+        error_name: error instanceof Error ? error.name : 'Error',
+      }));
+      return json(res, 500, {
+        error: 'product_build_execution_failed',
+        message: 'Product build execution failed.',
+        request_id: req.request_id,
+      });
+    }
+  });
+
   // Control Room is a cross-tenant founder/operator surface by design (it
   // aggregates run summaries and health across every workspace), so its
   // reads are gated by role rather than by workspace_id like every other

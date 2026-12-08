@@ -1,12 +1,4 @@
 {
-  "inputs": [
-    {
-      "type": "promptString",
-      "id": "brightdata_api_token",
-      "description": "Bright Data API Token",
-      "password": true
-    }
-  ],
   "servers": {
     "github": {
       "type": "http",
@@ -16,17 +8,24 @@
         "X-MCP-Lockdown": "true"
       }
     },
-    "bright-data": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=tarnmxcjpvaxapnjnesf&read_only=true&features=database,docs"
+    },
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp"
+    },
+    "playwright": {
       "type": "stdio",
       "command": "npx",
       "args": [
         "-y",
-        "@brightdata/mcp"
-      ],
-      "env": {
-        "API_TOKEN": "${input:brightdata_api_token}",
-        "GROUPS": "code"
-      }
+        "@playwright/mcp@0.0.78",
+        "--isolated",
+        "--browser",
+        "chromium"
+      ]
     },
     "microsoft-learn": {
       "type": "http",

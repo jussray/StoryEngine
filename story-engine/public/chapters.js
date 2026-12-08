@@ -80,9 +80,10 @@ function openChapter(id) {
 }
 
 function resetLindyPanel() {
-  lindyBadgeEl.textContent = 'Ready';
-  lindyBadgeEl.className = 'health-pill health-good';
-  lindySummaryEl.textContent = 'Save or run Lindymode to analyze this chapter.';
+  currentIncidentId = null;
+  lindyBadgeEl.textContent = 'Not evaluated';
+  lindyBadgeEl.className = 'health-pill health-watch';
+  lindySummaryEl.textContent = 'Run a continuity check when you want the system to review this chapter.';
   lindyFindingsEl.innerHTML = '';
   lindyRecoveryEl.classList.add('hidden');
 }
@@ -109,20 +110,26 @@ async function loadWorkspace() {
 }
 
 async function loadHealth() {
+  const healthStatus = document.getElementById('healthStatus');
+  healthStatus.textContent = 'Loading…';
+  healthStatus.className = 'health-text-watch';
   try {
-    const [stateResult, incidents] = await Promise.all([
-      fetch(`/api/lindymode/state/${encodeURIComponent(workspace_id)}`).then(async response => response.ok ? response.json() : null),
-      api(`/api/lindymode/incidents/${encodeURIComponent(workspace_id)}?status=active&limit=100`)
-    ]);
-    document.getElementById('activeDrift').textContent = String(incidents.length);
-    document.getElementById('povStatus').textContent = stateResult?.pov ? stateResult.pov.replaceAll('_', ' ') : 'Not set';
-    document.getElementById('stateVersion').textContent = stateResult?.version ? `v${stateResult.version}` : '—';
-    const hasCritical = incidents.some(item => item.severity === 'sev3');
-    const healthStatus = document.getElementById('healthStatus');
-    healthStatus.textContent = hasCritical ? 'Critical' : incidents.length ? 'Needs review' : 'Healthy';
-    healthStatus.className = hasCritical ? 'health-text-critical' : incidents.length ? 'health-text-watch' : 'health-text-good';
+    const health = await api(`/api/intents/continuity-health/${encodeURIComponent(workspace_id)}`);
+    document.getElementById('activeDrift').textContent = String(Number(health.active_incident_count || 0));
+    document.getElementById('povStatus').textContent = health.pov ? String(health.pov).replaceAll('_', ' ') : 'Not set';
+    document.getElementById('stateVersion').textContent = health.state_version ? `v${health.state_version}` : '—';
+    healthStatus.textContent = health.label || 'Unknown';
+    healthStatus.className = health.status === 'critical'
+      ? 'health-text-critical'
+      : health.safe_to_render_green
+        ? 'health-text-good'
+        : 'health-text-watch';
   } catch {
-    document.getElementById('healthStatus').textContent = 'Unavailable';
+    healthStatus.textContent = 'Unavailable';
+    healthStatus.className = 'health-text-watch';
+    document.getElementById('activeDrift').textContent = '—';
+    document.getElementById('povStatus').textContent = 'Not set';
+    document.getElementById('stateVersion').textContent = '—';
   }
 }
 
@@ -141,6 +148,15 @@ function scheduleAutosave() {
 
 function renderLindyResult(result) {
   const incidents = Array.isArray(result?.incidents) ? result.incidents : [];
+  if (result?.state_missing) {
+    currentIncidentId = null;
+    lindyBadgeEl.textContent = 'Not evaluated';
+    lindyBadgeEl.className = 'health-pill health-watch';
+    lindySummaryEl.textContent = 'Continuity state has not been established for this workspace yet.';
+    lindyFindingsEl.innerHTML = '';
+    lindyRecoveryEl.classList.add('hidden');
+    return;
+  }
   if (!incidents.length) {
     currentIncidentId = null;
     lindyBadgeEl.textContent = 'Healthy';
@@ -155,7 +171,7 @@ function renderLindyResult(result) {
   const severityClass = incident.severity === 'sev3' ? 'health-critical' : 'health-watch';
   lindyBadgeEl.textContent = incident.severity === 'sev3' ? 'Critical drift' : 'Review drift';
   lindyBadgeEl.className = `health-pill ${severityClass}`;
-  lindySummaryEl.textContent = incident.reason || 'Lindymode detected story drift.';
+  lindySummaryEl.textContent = incident.reason || 'The continuity engine detected story drift.';
   const findings = Array.isArray(incident.details?.findings) ? incident.details.findings : [];
   lindyFindingsEl.innerHTML = findings.length
     ? `<ul class="finding-list">${findings.map(item => `<li><strong>${escapeHtml(item.type.replaceAll('_', ' '))}</strong><span>${escapeHtml(item.message)}</span></li>`).join('')}</ul>`
@@ -176,8 +192,13 @@ async function saveChapter({ silent = false } = {}) {
       })
     });
     dirty = false;
-    setStatus(result.dispatch?.deduplicated ? 'Already queued' : 'Saved · queued');
-    renderQueuedDispatch(result.dispatch);
+    if (result.dispatch) {
+      setStatus(result.dispatch.deduplicated ? 'Already queued' : 'Saved · queued');
+      renderQueuedDispatch(result.dispatch);
+    } else {
+      setStatus('Saved');
+      resetLindyPanel();
+    }
     await Promise.all([loadChapters(currentId), loadHealth()]);
     setTimeout(() => { if (!dirty) setStatus(''); }, 2200);
   } catch (error) {
@@ -189,9 +210,9 @@ async function analyzeCurrentChapter() {
   if (!currentId) return;
   lindyBadgeEl.textContent = 'Analyzing';
   lindyBadgeEl.className = 'health-pill health-watch';
-  lindySummaryEl.textContent = 'Lindymode is checking continuity, POV, and context budget.';
+  lindySummaryEl.textContent = 'The system is checking continuity, POV, and context budget.';
   try {
-    const result = await api(`/api/lindymode/analyze/${currentId}`, { method: 'POST', body: '{}' });
+    const result = await api(`/api/intents/check-continuity/${currentId}`, { method: 'POST', body: '{}' });
     renderLindyResult(result);
     await loadHealth();
   } catch (error) {
@@ -204,14 +225,14 @@ async function analyzeCurrentChapter() {
 async function markRecovered() {
   if (!currentIncidentId) return;
   try {
-    await api(`/api/lindymode/recover/${encodeURIComponent(currentIncidentId)}`, {
+    await api(`/api/intents/resolve-continuity-incident/${encodeURIComponent(currentIncidentId)}`, {
       method: 'POST',
       body: JSON.stringify({ recovery_action: 'resolved_in_writing_room' })
     });
     currentIncidentId = null;
     lindyBadgeEl.textContent = 'Recovered';
     lindyBadgeEl.className = 'health-pill health-good';
-    lindySummaryEl.textContent = 'Recovery recorded. Run Lindymode again after editing to confirm continuity.';
+    lindySummaryEl.textContent = 'Recovery recorded. Run another continuity check after editing to confirm continuity.';
     lindyFindingsEl.innerHTML = '';
     lindyRecoveryEl.classList.add('hidden');
     await loadHealth();
@@ -235,7 +256,8 @@ document.getElementById('addBtn').addEventListener('click', async () => {
       body: JSON.stringify({ title, position: chapters.length })
     });
     input.value = '';
-    renderQueuedDispatch(result.dispatch);
+    if (result.dispatch) renderQueuedDispatch(result.dispatch);
+    else resetLindyPanel();
     await Promise.all([loadChapters(Number(result.id)), loadHealth()]);
   } catch (error) {
     setStatus(error.message, true);
