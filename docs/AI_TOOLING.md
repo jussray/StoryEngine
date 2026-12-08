@@ -1,22 +1,22 @@
-# L99 — MCP and GitHub Models
+# StoryEngine AI tooling
 
-L99 uses AI tooling to inspect evidence and pressure-test contracts. No model output may weaken tenant isolation, authorization, provenance, revocation, approval, rollback, or event truth.
+The canonical repository is `jussray/StoryEngine`. The checked-in MCP configuration is validated by `scripts/verify_mcp_config.py`. Treat the active configuration and its validation results as authority, not old pull-request descriptions.
 
-## MCP servers
+## Guarded integrations
 
-- **GitHub:** repository, pull-request, Actions, and security evidence with lockdown mode.
-- **Playwright:** pinned isolated Chromium for local HTML dashboards and live-feed presentation verification.
+- GitHub: repository tooling in lockdown mode, with the configured toolsets.
+- Supabase: project-scoped, read-only database and documentation access.
+- Context7: documentation retrieval.
+- Playwright: isolated Chromium using the version pinned in the MCP configuration.
 
-Figma, Supabase, and Cloudflare production MCP servers are intentionally absent because they are not verified authorities for this repository.
+Inspect `.mcp.json` and `.vscode/mcp.json` for the current settings. Use the existing repository CI and promotion gates; never embed authorization headers, access keys, or model credentials in committed configuration. Provider authorization and deployment approval are separate from connector availability.
 
-## GitHub Models
+## Model evaluation
 
-GitHub Models is used for synthetic provenance, revocation, incident, and promotion-gate evaluation.
+GitHub Models was retired on July 30, 2026. Its inference API is not a supported integration; do not restore the historical Models smoke workflow or its endpoint. See the [GitHub retirement notice](https://docs.github.com/en/github-models).
 
-- The manual workflow uses the automatic `GITHUB_TOKEN` with only `contents: read` and `models: read`.
-- Local or Codespaces use may store a fine-grained `models:read` PAT as `GITHUB_MODELS_TOKEN`.
-- Never commit a token.
+Use the repository's maintained model-provider routing and CI smoke coverage rather than introduce a second provider solely for the retired workflow. Keep smoke inputs synthetic and exclude tenant content, credentials, and production records. A provider failure must remain distinguishable from a passing application test. Model output cannot grant merge, deployment, or production-mutation authority.
 
-Allowed inputs are invented isolation envelopes, synthetic cache candidates, fabricated event chains, and public schema examples. Do not send real tenant or workspace identifiers, customer content, private prompts, credentials, production event payloads, cache values, or cross-project private data.
+## Verification
 
-The model is advisory. Deterministic policy, schemas, runtime gates, and executable evidence remain authoritative. Semantic similarity is never proof of authorization; revocation beats TTL; missing provenance fails closed.
+Run `python scripts/verify_mcp_config.py` from the repository root and inspect the applicable exact-head CI checks. Connector configuration and source-level validation do not establish live provider access.
