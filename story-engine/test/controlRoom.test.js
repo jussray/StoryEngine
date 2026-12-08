@@ -46,6 +46,24 @@ function seedWorkspace(db, workspaceId = 'workspace-control-room') {
   return workspaceId;
 }
 
+test('control room marks continuity unknown when a story has no observed continuity state', () => {
+  const db = createDb();
+  const now = Date.now();
+  db.prepare(`
+    INSERT INTO stories (workspace_id, title, schema_version, created_at, updated_at)
+    VALUES ('workspace-unobserved', 'Unobserved Story', '1.0.0', ?, ?)
+  `).run(now, now);
+
+  const overview = buildControlRoomOverview(db, now);
+  const lindy = overview.pipeline_health.find(item => item.key === 'lindymode');
+
+  assert.equal(overview.continuity_health.status, 'unknown');
+  assert.equal(overview.continuity_health.story_count, 1);
+  assert.equal(overview.continuity_health.evaluated_story_count, 0);
+  assert.equal(lindy.status, 'unknown');
+  db.close();
+});
+
 test('overview works when memory tables are empty', () => {
   const db = createDb();
   seedWorkspace(db);
@@ -149,4 +167,40 @@ test('force gate pass writes an OPERATOR_OVERRIDE audit', () => {
   assert.equal(checks[0].check, 'operator_override');
   assert.match(checks[0].note, /manual continuity review/);
   db.close();
+});
+
+
+test('seed receipt projection preserves historical blocked and skipped phases without inferring legacy proof', () => {
+  const db = createDb();
+  try {
+    const workspaceId = seedWorkspace(db);
+    assert.deepEqual(buildControlRoomOverview(db).seed_validation_receipts, []);
+    const insert = db.prepare("INSERT INTO events (workspace_id, mode, event_type, payload, created_at) VALUES (?, 'story_blueprint', 'story_blueprint.seed_gate_completed', ?, ?)");
+    insert.run(workspaceId, JSON.stringify({ status: 'conversion_ready', lindymode_validated: true, ooda_cleared: true, redteam_cleared: true }), 100);
+    insert.run(workspaceId, JSON.stringify({
+      status: 'blocked_lindymode',
+      phase_statuses: { lindymode_validation: 'blocked', ooda_decision: 'not_run', redteam_seed_check: 'not_run' },
+      ooda_decision_id: null, continuation_options: [], private_text: 'do not project manuscript'
+    }), 200);
+    insert.run(workspaceId, JSON.stringify({
+      status: 'conversion_ready',
+      phase_statuses: { lindymode_validation: 'completed', ooda_decision: 'completed', redteam_seed_check: 'completed' },
+      ooda_decision_id: 'decision-test', continuation_options: ['youtube_short']
+    }), 300);
+    insert.run(workspaceId, JSON.stringify({
+      status: 'conversion_ready',
+      phase_statuses: { lindymode_validation: 'completed', ooda_decision: 'not_run', redteam_seed_check: 'completed' }
+    }), 400);
+    const rows = buildControlRoomOverview(db).seed_validation_receipts;
+    assert.deepEqual(rows.map(row => row.status), ['unknown', 'conversion_ready', 'blocked_lindymode', 'unknown']);
+    assert.equal(rows[2].phases.ooda_decision, 'not_run');
+    assert.equal(rows[2].phases.redteam_seed_check, 'not_run');
+    assert.equal(rows[3].phases.lindymode_validation, 'unknown');
+    assert.equal(rows[1].observed_at, 300);
+    assert.equal(rows[1].workspace_id, workspaceId);
+    assert.equal(rows[1].evidence_scope, 'historical_event_only');
+    assert.equal(JSON.stringify(rows).includes('private_text'), false);
+  } finally {
+    db.close();
+  }
 });
