@@ -26,6 +26,7 @@ import { ensureRuntimeDispatchSchema } from '../lib/runtimeDispatcher.js';
 import { log } from '../models/eventModel.js';
 import * as Story from '../models/storyModel.js';
 import { requireWorkspaceAccess } from '../lib/securityContext.js';
+import { canCreateWorkspace, workspaceCreationDenial } from '../lib/workspaceCreationAuthority.js';
 
 function cancelQueuedDispatch(db, dispatchId) {
   if (!dispatchId) return;
@@ -162,6 +163,9 @@ export default function storyEngineRoutes(router, db) {
   });
 
   router.post('/api/story-engine/runs', async (req, res) => {
+    if (!canCreateWorkspace(req.auth)) {
+      return json(res, 403, { ...workspaceCreationDenial(req.auth), request_id: req.request_id });
+    }
     try {
       const input = {
         ...(req.body || {}),
@@ -185,6 +189,26 @@ export default function storyEngineRoutes(router, db) {
     try {
       const url = new URL(req.url, 'http://localhost');
       json(res, 200, scopedRuns(db, req.auth, Number(url.searchParams.get('limit') || 50)));
+    } catch (error) {
+      json(res, 500, { error: error.message });
+    }
+  });
+
+  router.get('/api/story-engine/workspaces/:workspace_id/latest-run', async (req, res) => {
+    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
+    try {
+      ensureStoryEngineSchema(db);
+      const latest = db.prepare(`
+        SELECT run_id
+        FROM story_engine_runs
+        WHERE workspace_id=?
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 1
+      `).get(req.params.workspace_id);
+      if (!latest) return json(res, 404, { error: 'No Story Engine run exists for this workspace.' });
+      const run = await getStoryEngineRun(db, latest.run_id, { resume: false });
+      if (!run) return json(res, 404, { error: 'Story Engine run not found.' });
+      json(res, 200, run);
     } catch (error) {
       json(res, 500, { error: error.message });
     }

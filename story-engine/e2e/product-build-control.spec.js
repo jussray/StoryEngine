@@ -58,7 +58,7 @@ test('different administrator inside the FCR tenant cannot impersonate the dedic
   await expectFcrControllerDenied(request, 'playwright-other-fcr-admin-key', 'other-fcr-admin');
 });
 
-test('dedicated FCR service principal executes one bounded actuator and gets a receipt', async ({ request }) => {
+test('dedicated FCR service principal executes one bounded StoryEngine Control Room actuator and gets a receipt', async ({ request }) => {
   const directive = buildDirective();
   const response = await request.post('/api/control-room/product-build/execute', {
     headers: { 'x-api-key': 'playwright-admin-key' },
@@ -92,7 +92,7 @@ test('dedicated FCR service principal executes one bounded actuator and gets a r
   });
 });
 
-test('replaying the exact directive returns the original receipt', async ({ request }) => {
+test('replaying the exact directive returns the original receipt instead of mutating twice', async ({ request }) => {
   const directive = buildDirective('replay-001');
   const post = () => request.post('/api/control-room/product-build/execute', {
     headers: { 'x-api-key': 'playwright-admin-key' },
@@ -107,6 +107,16 @@ test('replaying the exact directive returns the original receipt', async ({ requ
   const first = await firstResponse.json();
   const replay = await replayResponse.json();
   expect(replay.receipt).toEqual(first.receipt);
+  expect(replay.receipt.executionReceiptId).toBe(first.receipt.executionReceiptId);
+  expect(replay.receipt.receiptHash).toBe(first.receipt.receiptHash);
+  expect(replay.authority).toMatchObject({
+    caller_tenant: 'founder-control-room',
+    caller_actor: 'fcr-storyengine-control-room',
+    merge_authorized: false,
+    deploy_authorized: false,
+    provider_mutation_authorized: false,
+    external_proof_still_required: true,
+  });
 });
 
 test('exact-head drift fails closed even for the dedicated FCR service principal', async ({ request }) => {

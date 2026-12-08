@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { roleAtLeast } from './securityContext.js';
 import { log } from '../models/eventModel.js';
 
 export const PRODUCT_BUILD_DIRECTIVE_CONTRACT = 'juss-v10/product-build-directive@v1';
@@ -6,12 +7,22 @@ export const PRODUCT_BUILD_RECEIPT_CONTRACT = 'juss-v10/product-build-receipt@v1
 export const STORYENGINE_PRODUCT_CONTROL_ROOM_ID = 'storyengine-control-room';
 export const STORYENGINE_PROJECT_ID = 'l99';
 export const STORYENGINE_REPOSITORY = 'jussray/StoryEngine';
+export const FOUNDER_CONTROL_ROOM_TENANT_ID = 'founder-control-room';
+export const FOUNDER_CONTROL_ROOM_ACTOR_ID = 'fcr-storyengine-control-room';
 
 const SHA256 = /^[0-9a-f]{64}$/i;
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 const FIRST_ACTUATOR_SCOPE = 'control-room:event-log';
 const FEDERATION_CAPABILITY = 'founder-control-room-federation';
 const PRODUCT_BUILD_EVENT = 'control_room.product_build_directive_executed';
+
+export class ProductBuildDirectiveValidationError extends Error {
+  constructor(errors) {
+    super(errors.join('; '));
+    this.name = 'ProductBuildDirectiveValidationError';
+    this.errors = [...errors];
+  }
+}
 
 function text(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -62,12 +73,22 @@ function normalizedDirective(input = {}) {
 }
 
 function trustedRuntimeHead(options = {}) {
+  const explicit = text(options.expectedHeadSha).toLowerCase();
+  if (explicit) return explicit;
+
+  const production = process.env.NODE_ENV === 'production';
   return text(
-    options.expectedHeadSha
-      || process.env.EXPECTED_HEAD_SHA
-      || process.env.RAILWAY_GIT_COMMIT_SHA
-      || process.env.L99_RELEASE_SHA
+    production
+      ? (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.L99_RELEASE_SHA)
+      : (process.env.EXPECTED_HEAD_SHA || process.env.RAILWAY_GIT_COMMIT_SHA || process.env.L99_RELEASE_SHA)
   ).toLowerCase();
+}
+
+export function isFounderControlRoomProductController(identity) {
+  return identity?.type === 'scoped_api_key'
+    && roleAtLeast(identity, 'administrator')
+    && identity?.tenant_id === FOUNDER_CONTROL_ROOM_TENANT_ID
+    && identity?.actor_id === FOUNDER_CONTROL_ROOM_ACTOR_ID;
 }
 
 export function productBuildDirectiveHash(input) {
@@ -202,7 +223,7 @@ function withProductBuildMutationLock(db, work) {
 
 export function executeProductBuildDirective(db, directive, options = {}) {
   const errors = validateProductBuildDirective(directive, options);
-  if (errors.length > 0) throw new Error(errors.join('; '));
+  if (errors.length > 0) throw new ProductBuildDirectiveValidationError(errors);
 
   const directiveHash = text(directive.directiveHash).toLowerCase();
   const event = withProductBuildMutationLock(db, () => {

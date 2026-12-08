@@ -5,14 +5,18 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   PRODUCT_BUILD_DIRECTIVE_CONTRACT,
   PRODUCT_BUILD_RECEIPT_CONTRACT,
+  ProductBuildDirectiveValidationError,
   createProductBuildReceipt,
   executeProductBuildDirective,
+  isFounderControlRoomProductController,
   productBuildDirectiveHash,
   productBuildReceiptHash,
   validateProductBuildDirective,
 } from '../lib/productBuildControl.js';
 
 const expectedHeadSha = 'b'.repeat(40);
+const CROSS_REPO_FOUNDER_DECISION_HASH = '45a2b662e3d015dcf8482304198b1df804766ed583627992b9d1be2ee76d394d';
+const CROSS_REPO_DIRECTIVE_HASH = '125d224d7aa29b657f0732d0bc209df9d94848708764a5a8e5d74d4e85100247';
 
 function validDirective() {
   const value = {
@@ -26,7 +30,7 @@ function validDirective() {
       expectedHeadSha,
       capabilityPlanHash: 'c'.repeat(64),
     },
-    founderDecisionHash: 'd'.repeat(64),
+    founderDecisionHash: CROSS_REPO_FOUNDER_DECISION_HASH,
     productControlRoomId: 'storyengine-control-room',
     repository: 'jussray/StoryEngine',
     objective: 'Prove one bounded FCR to StoryEngine Control Room execution and receipt loop.',
@@ -35,7 +39,7 @@ function validDirective() {
     authorityCeiling: 'reversible_product_change',
     requiredProof: ['node-test', 'playwright'],
     stopConditions: ['any-authority-drift', 'one-successful-receipt'],
-    rollback: 'Delete the single product-build audit event and revert the focused adapter commit.',
+    rollback: 'Delete the single product-build audit event and revert the focused product-control-room adapter commit.',
     chiefCapabilityPlanRequired: true,
     executionAuthorized: true,
     receiptRequired: true,
@@ -63,26 +67,42 @@ function createEventDb() {
   return db;
 }
 
-function withEnv(changes, run) {
-  const previous = new Map();
-  for (const [key, value] of Object.entries(changes)) {
-    previous.set(key, Object.prototype.hasOwnProperty.call(process.env, key) ? process.env[key] : undefined);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  try {
-    return run();
-  } finally {
-    for (const [key, value] of previous) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-}
-
-test('StoryEngine accepts only the exact bounded FCR product build directive', () => {
+test('StoryEngine accepts the exact bounded FCR product build directive', () => {
   const directive = validDirective();
   assert.deepEqual(validateProductBuildDirective(directive, { expectedHeadSha }), []);
+  assert.equal(directive.founderDecisionHash, CROSS_REPO_FOUNDER_DECISION_HASH);
+  assert.equal(directive.directiveHash, CROSS_REPO_DIRECTIVE_HASH);
+});
+
+test('dedicated product controller identity is exact and cannot be widened by admin role alone', () => {
+  assert.equal(isFounderControlRoomProductController({
+    type: 'scoped_api_key',
+    role: 'administrator',
+    tenant_id: 'founder-control-room',
+    actor_id: 'fcr-storyengine-control-room',
+  }), true);
+  assert.equal(isFounderControlRoomProductController({
+    type: 'scoped_api_key',
+    role: 'administrator',
+    tenant_id: 'other-internal-service',
+    actor_id: 'fcr-storyengine-control-room',
+  }), false);
+  assert.equal(isFounderControlRoomProductController({
+    type: 'scoped_api_key',
+    role: 'administrator',
+    tenant_id: 'founder-control-room',
+    actor_id: 'other-fcr-admin',
+  }), false);
+  assert.equal(isFounderControlRoomProductController({
+    type: 'session',
+    role: 'administrator',
+    tenant_id: 'founder-control-room',
+    actor_id: 'fcr-storyengine-control-room',
+  }), false);
+});
+
+test('StoryEngine rejects wrong repo, stale head, and widened mutation scope', () => {
+  const directive = validDirective();
 
   assert.ok(validateProductBuildDirective({ ...directive, repository: 'jussray/Sekret-Bip' }, { expectedHeadSha })
     .includes('product build directive repository mismatch'));
@@ -95,36 +115,7 @@ test('StoryEngine accepts only the exact bounded FCR product build directive', (
     .includes('first product build actuator is limited to the Control Room event log'));
 });
 
-test('production binds product-build directives to Railway native exact release identity', () => {
-  withEnv({
-    NODE_ENV: 'production',
-    EXPECTED_HEAD_SHA: undefined,
-    RAILWAY_GIT_COMMIT_SHA: expectedHeadSha,
-    L99_RELEASE_SHA: undefined,
-  }, () => {
-    assert.deepEqual(validateProductBuildDirective(validDirective()), []);
-
-    const stale = validDirective();
-    stale.proposal = { ...stale.proposal, expectedHeadSha: 'e'.repeat(40) };
-    stale.directiveHash = productBuildDirectiveHash(stale);
-    assert.ok(validateProductBuildDirective(stale)
-      .includes('product build directive expectedHeadSha does not match this exact runtime head'));
-  });
-});
-
-test('production product-build execution fails closed without trusted runtime exact-head identity', () => {
-  withEnv({
-    NODE_ENV: 'production',
-    EXPECTED_HEAD_SHA: undefined,
-    RAILWAY_GIT_COMMIT_SHA: undefined,
-    L99_RELEASE_SHA: undefined,
-  }, () => {
-    assert.ok(validateProductBuildDirective(validDirective())
-      .includes('product build execution requires trusted runtime exact-head identity'));
-  });
-});
-
-test('product receipt remains directive-bound and cannot authorize merge/deploy/provider mutation', () => {
+test('product receipt remains exact-directive-bound and non-authorizing for merge/deploy/provider mutation', () => {
   const directive = validDirective();
   const receipt = createProductBuildReceipt(directive, { id: 42 });
   assert.equal(receipt.contract, PRODUCT_BUILD_RECEIPT_CONTRACT);
@@ -137,28 +128,121 @@ test('product receipt remains directive-bound and cannot authorize merge/deploy/
   assert.equal(receipt.receiptHash, productBuildReceiptHash({ ...receipt, receiptHash: undefined }));
 });
 
-test('replaying the same directive is idempotent', () => {
+test('replaying the same directive returns the original receipt without a second mutation', () => {
   const db = createEventDb();
   try {
     const directive = validDirective();
     const first = executeProductBuildDirective(db, directive, { expectedHeadSha });
     const replay = executeProductBuildDirective(db, directive, { expectedHeadSha });
+
     assert.deepEqual(replay, first);
-    assert.equal(Number(db.prepare("SELECT COUNT(*) AS count FROM events WHERE event_type='control_room.product_build_directive_executed'").get().count), 1);
+    assert.equal(replay.executionReceiptId, first.executionReceiptId);
+    assert.equal(replay.receiptHash, first.receiptHash);
+
+    const row = db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM events
+      WHERE event_type = 'control_room.product_build_directive_executed'
+    `).get();
+    assert.equal(Number(row.count), 1);
   } finally {
     db.close();
   }
 });
 
-test('product build fails closed inside an outer transaction', () => {
+test('invalid directives throw a bounded validation error while execution faults remain distinct', () => {
+  const db = createEventDb();
+  try {
+    const invalid = validDirective();
+    invalid.repository = 'jussray/not-storyengine';
+    invalid.directiveHash = productBuildDirectiveHash(invalid);
+    assert.throws(
+      () => executeProductBuildDirective(db, invalid, { expectedHeadSha }),
+      error => error instanceof ProductBuildDirectiveValidationError
+        && error.errors.includes('product build directive repository mismatch'),
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('product-build execution fails closed when an outer deferred transaction could weaken the mutation lock', () => {
   const db = createEventDb();
   try {
     db.exec('BEGIN');
-    assert.throws(() => executeProductBuildDirective(db, validDirective(), { expectedHeadSha }), /top-level immediate transaction/);
+    assert.throws(
+      () => executeProductBuildDirective(db, validDirective(), { expectedHeadSha }),
+      /top-level immediate transaction/,
+    );
     db.exec('ROLLBACK');
-    assert.equal(Number(db.prepare('SELECT COUNT(*) AS count FROM events').get().count), 0);
+
+    const row = db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM events
+      WHERE event_type = 'control_room.product_build_directive_executed'
+    `).get();
+    assert.equal(Number(row.count), 0);
   } finally {
     if (db.isTransaction) db.exec('ROLLBACK');
     db.close();
+  }
+});
+
+
+test('production product-build exact-head binding follows provider-native Railway identity', () => {
+  const directive = validDirective();
+  const prior = {
+    NODE_ENV: process.env.NODE_ENV,
+    EXPECTED_HEAD_SHA: process.env.EXPECTED_HEAD_SHA,
+    RAILWAY_GIT_COMMIT_SHA: process.env.RAILWAY_GIT_COMMIT_SHA,
+    L99_RELEASE_SHA: process.env.L99_RELEASE_SHA,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.EXPECTED_HEAD_SHA = 'f'.repeat(40);
+    process.env.RAILWAY_GIT_COMMIT_SHA = expectedHeadSha;
+    process.env.L99_RELEASE_SHA = 'e'.repeat(40);
+
+    // A stale CI marker cannot override provider-native production identity.
+    assert.deepEqual(validateProductBuildDirective(directive), []);
+
+    process.env.RAILWAY_GIT_COMMIT_SHA = 'f'.repeat(40);
+    assert.ok(validateProductBuildDirective(directive)
+      .includes('product build directive expectedHeadSha does not match this exact runtime head'));
+
+    process.env.RAILWAY_GIT_COMMIT_SHA = 'not-a-sha';
+    assert.ok(validateProductBuildDirective(directive)
+      .includes('trusted runtime head must be an exact 40-character Git SHA'));
+  } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('production product-build exact-head binding uses configured fallback only without Railway identity and otherwise fails closed', () => {
+  const directive = validDirective();
+  const prior = {
+    NODE_ENV: process.env.NODE_ENV,
+    EXPECTED_HEAD_SHA: process.env.EXPECTED_HEAD_SHA,
+    RAILWAY_GIT_COMMIT_SHA: process.env.RAILWAY_GIT_COMMIT_SHA,
+    L99_RELEASE_SHA: process.env.L99_RELEASE_SHA,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.EXPECTED_HEAD_SHA;
+    delete process.env.RAILWAY_GIT_COMMIT_SHA;
+    process.env.L99_RELEASE_SHA = expectedHeadSha;
+    assert.deepEqual(validateProductBuildDirective(directive), []);
+
+    delete process.env.L99_RELEASE_SHA;
+    assert.ok(validateProductBuildDirective(directive)
+      .includes('product build execution requires trusted runtime exact-head identity'));
+  } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
