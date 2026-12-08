@@ -3,40 +3,8 @@ name: L99 Promotion Gates
 on:
   push:
     branches: [main]
-    paths:
-      - 'runtime/**'
-      - 'policies/**'
-      - 'schemas/**'
-      - 'configs/**'
-      - 'samples/**'
-      - 'docs/**'
-      - 'artifacts/**'
-      - 'dashboards/**'
-      - '.security/**'
-      - '.control/**'
-      - '.control-room/**'
-      - 'control-room.manifest.json'
-      - 'story-engine/**'
-      - '.github/workflows/l99-promotion-gates.yml'
-      - '.github/workflows/publish-control-room-status.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'runtime/**'
-      - 'policies/**'
-      - 'schemas/**'
-      - 'configs/**'
-      - 'samples/**'
-      - 'docs/**'
-      - 'artifacts/**'
-      - 'dashboards/**'
-      - '.security/**'
-      - '.control/**'
-      - '.control-room/**'
-      - 'control-room.manifest.json'
-      - 'story-engine/**'
-      - '.github/workflows/l99-promotion-gates.yml'
-      - '.github/workflows/publish-control-room-status.yml'
   workflow_dispatch:
 
 permissions:
@@ -51,6 +19,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  mcp-config:
+    name: MCP Supabase boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EXPECTED_HEAD_SHA }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify immutable head
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD_SHA"
+      - name: Verify project-scoped read-only Supabase MCP
+        run: python scripts/verify_mcp_config.py
+
   capability-contract:
     name: Capability contract trust
     runs-on: ubuntu-latest
@@ -101,7 +85,10 @@ jobs:
           python-version: '3.11'
       - name: Verify immutable head
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD_SHA"
-      - run: python runtime/promotion_gates_all.py
+      - name: Prose quality Attack 2000 contract
+        run: python runtime/test_prose_quality_gate.py
+      - name: Run canonical promotion gates
+        run: python runtime/promotion_gates_all.py
 
   auth-contract:
     name: Header auth and cookie rejection
@@ -113,9 +100,97 @@ jobs:
           ref: ${{ env.EXPECTED_HEAD_SHA }}
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - name: Verify immutable head
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD_SHA"
       - name: Run security context tests
         working-directory: story-engine
         run: node --test test/securityContext.test.js
+
+  founder-truth:
+    name: Exact-head Founder Truth
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EXPECTED_HEAD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify immutable head
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD_SHA"
+      - name: Run canonical Founder Truth gate
+        run: GITHUB_SHA="$EXPECTED_HEAD_SHA" python runtime/founder_truth_gate.py
+      - name: Validate and minimize exact-head receipt
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          head = os.environ["EXPECTED_HEAD_SHA"]
+          assert re.fullmatch(r"[0-9a-f]{40}", head)
+          raw = json.loads((Path("artifacts/founder-truth") / (head + ".json")).read_text())
+          assert raw["repository"] == "jussray/StoryEngine"
+          assert raw["head_sha"] == head
+          assert raw["executor"] == "github-actions"
+          assert raw["schema_version"] == "1.0"
+          required = {"capability-adversarial", "capability-contract", "control-room-federation", "runtime-promotion", "header-auth"}
+          checks = raw["checks"]
+          assert len(checks) == len(required)
+          assert {check["name"] for check in checks} == required
+          safe_checks = []
+          for check in checks:
+              assert type(check["return_code"]) is int
+              assert check["status"] == ("passed" if check["return_code"] == 0 else "failed")
+              safe_checks.append({key: check[key] for key in ("name", "status", "return_code")})
+          overall = "passed" if all(check["status"] == "passed" for check in safe_checks) else "failed"
+          assert raw["overall"] == overall
+          receipt = {"schema_version": "1.0", "repository": "jussray/StoryEngine", "head_sha": head, "executor": "github-actions", "overall": overall, "checks": safe_checks, "truth_boundary": "Sanitized summary of canonical exact-head gate; not deployment or approval evidence."}
+          out = Path("artifacts/founder-truth-receipt") / (head + ".json")
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_text(json.dumps(receipt, indent=2) + "\n")
+          print(json.dumps(receipt))
+          if overall != "passed":
+              raise SystemExit(1)
+          PY
+      - name: Upload minimized Founder Truth receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: founder-truth-receipt-${{ env.EXPECTED_HEAD_SHA }}
+          path: artifacts/founder-truth-receipt/${{ env.EXPECTED_HEAD_SHA }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  promotion-signal:
+    name: Promotion gates
+    if: ${{ always() }}
+    needs: [mcp-config, capability-contract, federation-contract, promotion-gates, auth-contract, founder-truth]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every exact-head prerequisite to succeed
+        env:
+          PREREQUISITES: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          jobs = json.loads(os.environ["PREREQUISITES"])
+          expected = {"mcp-config", "capability-contract", "federation-contract",
+                      "promotion-gates", "auth-contract", "founder-truth"}
+          if set(jobs) != expected or any(jobs[name].get("result") != "success" for name in expected):
+              raise SystemExit("Promotion prerequisites incomplete or failed")
+          print("All exact-head promotion prerequisites passed")
+          PY
