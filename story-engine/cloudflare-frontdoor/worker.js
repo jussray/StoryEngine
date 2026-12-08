@@ -33,6 +33,10 @@ export function runtimeOrigin(env) {
     return null;
   }
 
+  // Reserved invalid hosts must fail closed before any outbound request.
+  const hostname = parsed.hostname.replace(/\.$/, '');
+  if (hostname === 'invalid' || hostname.endsWith('.invalid')) return null;
+
   const localhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
   if (parsed.protocol === 'https:') return parsed.origin;
   if (parsed.protocol === 'http:' && localhost) return parsed.origin;
