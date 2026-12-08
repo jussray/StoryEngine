@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 test('production startup migrates a legacy stories table before tenant indexes are created', () => {
@@ -33,12 +33,13 @@ test('production startup migrates a legacy stories table before tenant indexes a
     `);
     legacyDb.close();
 
-    const dbModuleUrl = pathToFileURL(join(process.cwd(), 'config', 'db.js')).href;
+    const dbModuleUrl = new URL('../config/db.js', import.meta.url).href;
     const startup = spawnSync(
       process.execPath,
       ['--input-type=module', '-e', `const mod = await import(${JSON.stringify(dbModuleUrl)}); mod.default.close();`],
       {
-        cwd: process.cwd(),
+        cwd: fileURLToPath(new URL('..', import.meta.url)),
+        timeout: 15000,
         env: {
           ...process.env,
           NODE_ENV: 'production',

@@ -30,32 +30,40 @@ db.exec('PRAGMA cache_size = -10000;');
 db.exec('PRAGMA temp_store = MEMORY;');
 db.exec('PRAGMA wal_autocheckpoint = 1000;');
 
-function tableExists(table) {
-  return Boolean(db.prepare(
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1"
-  ).get(table));
+const schema = readFileSync(join(__dirname, '../db/schema.sql'), 'utf8');
+const schemaIndexMarker = '\nCREATE INDEX IF NOT EXISTS ';
+const firstIndexOffset = schema.indexOf(schemaIndexMarker);
+
+if (firstIndexOffset < 0) {
+  throw new Error('Schema migration boundary missing: expected CREATE INDEX section.');
 }
 
+// Existing production databases can predate additive columns referenced by
+// current indexes. CREATE TABLE IF NOT EXISTS does not change an old table's
+// shape, so execute table DDL first, apply additive migrations, then indexes.
+// This keeps upgrades in place and never requires replacing persistent data.
+const schemaTables = schema.slice(0, firstIndexOffset);
+const schemaIndexes = schema.slice(firstIndexOffset);
+db.exec(schemaTables);
+
 function ensureColumn(table, column, definition) {
-  if (!tableExists(table)) return;
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
   if (!columns.some(item => item.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
 
-// Persisted production databases can predate columns referenced by indexes in
-// schema.sql. Migrate those legacy tables before replaying the canonical schema;
-// CREATE TABLE IF NOT EXISTS does not add columns to an existing SQLite table.
 ensureColumn('memory_diffs', 'diff_id', 'TEXT');
 ensureColumn('memory_diffs', 'resolution', 'TEXT');
 ensureColumn('memory_diffs', 'source', "TEXT NOT NULL DEFAULT 'system'");
 ensureColumn('memory_diffs', 'resolved_at', 'INTEGER');
 ensureColumn('stories', 'tenant_id', 'TEXT');
 ensureColumn('stories', 'created_by_actor_id', 'TEXT');
+ensureColumn('business_metric_observations', 'condition', "TEXT NOT NULL DEFAULT 'context' CHECK(condition IN ('context','test','comparison'))");
+ensureColumn('business_metric_observations', 'published_at', 'INTEGER');
+ensureColumn('business_metric_observations', 'measurement_window_hours', 'REAL CHECK(measurement_window_hours IS NULL OR measurement_window_hours > 0)');
 
-const schema = readFileSync(join(__dirname, '../db/schema.sql'), 'utf8');
-db.exec(schema);
+db.exec(schemaIndexes);
 
 db.exec(`
   DELETE FROM memory_diffs
@@ -95,11 +103,14 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS business_metric_observations (
     observation_id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
-    audience_segment TEXT NOT NULL,
+    audience_segment TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL,
     account_id TEXT NOT NULL,
     page_id TEXT,
     content_id TEXT,
+    condition TEXT NOT NULL DEFAULT 'context' CHECK(condition IN ('context','test','comparison')),
+    published_at INTEGER,
+    measurement_window_hours REAL CHECK(measurement_window_hours IS NULL OR measurement_window_hours > 0),
     metric_name TEXT NOT NULL,
     metric_value REAL,
     value_state TEXT NOT NULL CHECK(value_state IN ('observed','missing')),
