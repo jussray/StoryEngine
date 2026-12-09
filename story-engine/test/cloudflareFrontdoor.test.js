@@ -241,6 +241,11 @@ test('preview runtime origin is explicitly empty and fails closed', async () => 
   const raw = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   const config = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, ''));
   assert.equal(config.previews?.vars?.STORYENGINE_RUNTIME_ORIGIN, '');
+  const previewLimiter = config.previews?.ratelimits?.find(binding => binding.name === 'STORYENGINE_API_RATE_LIMITER');
+  const productionLimiter = config.ratelimits?.find(binding => binding.name === 'STORYENGINE_API_RATE_LIMITER');
+  assert.ok(previewLimiter, 'Preview must have a rate-limit binding');
+  assert.ok(productionLimiter, 'Production must have a rate-limit binding');
+  assert.notEqual(previewLimiter.namespace_id, productionLimiter.namespace_id);
 
   let forwarded = false;
   globalThis.fetch = async () => {
@@ -253,4 +258,35 @@ test('preview runtime origin is explicitly empty and fails closed', async () => 
   assert.equal(response.status, 503);
   assert.equal(response.headers.get('x-storyengine-edge'), 'runtime-unavailable');
   assert.equal(forwarded, false);
+});
+
+test('scheduled cron tick is a recorded no-op that never reaches the runtime', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalLog = console.log;
+  const logs = [];
+  let fetched = false;
+  try {
+    globalThis.fetch = async () => { fetched = true; throw new Error('unexpected runtime call'); };
+    console.log = line => logs.push(line);
+    await worker.scheduled({ cron: '0 */1 * * *', scheduledTime: 1793130000000 }, {}, {});
+    assert.equal(fetched, false);
+    assert.deepEqual(logs.map(JSON.parse), [{ event: 'storyengine.cron.noop', cron: '0 */1 * * *', scheduledTime: 1793130000000 }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.log = originalLog;
+  }
+});
+
+
+test('reserved invalid runtime origins fail closed before outbound fetch', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; return new Response('unexpected'); };
+  for (const origin of ['https://invalid', 'https://preview-disabled.invalid', 'https://preview-disabled.invalid.']) {
+    const response = await worker.fetch(new Request('https://storyengine.example/healthz'), {
+      STORYENGINE_RUNTIME_ORIGIN: origin
+    });
+    assert.equal(response.status, 503, origin);
+    assert.equal(response.headers.get('x-storyengine-edge'), 'runtime-unavailable');
+  }
+  assert.equal(calls, 0);
 });

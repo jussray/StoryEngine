@@ -1,10 +1,11 @@
+import { createServer } from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 
 import { createRouter } from '../lib/miniRouter.js';
 import { requestContext, requireAuth } from '../lib/securityContext.js';
-import authSessionRoutes from '../routes/authSession.js';
+import authSessionRoutes, { isLocalAccountLogin, isLoopbackAccountPreviewRequest } from '../routes/authSession.js';
 
 function responseRecorder() {
   return {
@@ -157,5 +158,91 @@ test('session is invalidated when its originating credential is removed or downg
   } finally {
     if (prior === undefined) delete process.env.L99_API_KEYS_JSON;
     else process.env.L99_API_KEYS_JSON = prior;
+  }
+});
+
+test('local account login is opt-in, origin-bound, and mints only a short opaque session', async () => {
+  const env = {
+    NODE_ENV: 'test',
+    STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW: 'true',
+    STORYENGINE_SUPABASE_PROJECT_REF: 'tarnmxcjpvaxapnjnesf',
+    SUPABASE_URL: 'https://tarnmxcjpvaxapnjnesf.supabase.co',
+    STORYENGINE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test'
+  };
+  const prior = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  const router = createRouter({maxBodyBytes:4096});
+  router.use('/api', requestContext);
+  router.use('/api', (req, res, next) => {
+    return isLocalAccountLogin(req, new URL(req.url, 'http://localhost').pathname) ? next() : requireAuth(req, res, next);
+  });
+  let calls = 0;
+  authSessionRoutes(router, {authenticate: async (email, password) => {
+    calls++;
+    if (email !== 'reader@example.test' || password !== 'synthetic') return null;
+    return { actor_id:'creator-local', tenant_id:'creator-local', role:'creator', principal_type:'human', workspace_ids:[] };
+  }});
+  router.get('/api/stories', (_req, res) => { res.writeHead(200); res.end('private'); });
+  const server = createServer((req, res) => router.handle(req, res));
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const path = '/api/auth/public-account/login';
+    const login = (headers = {}, body = {}) => fetch(origin + path, {
+      method:'POST',
+      headers: {'content-type':'application/json', origin, ...headers},
+      body: JSON.stringify(body)
+    });
+    assert.equal((await login({origin:'https://example.test'})).status, 403);
+    assert.equal((await login({'x-forwarded-for':'127.0.0.1'})).status, 403);
+    assert.equal(calls, 0);
+    assert.equal((await login()).status, 401);
+    const verified = await login({}, {email:'reader@example.test', password:'synthetic', role:'administrator'});
+    assert.equal(verified.status, 201);
+    assert.equal(verified.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await verified.json(), {authenticated:true});
+    const cookie = verified.headers.get('set-cookie');
+    assert.match(cookie, /^l99_session=[A-Za-z0-9_-]+;.*HttpOnly; SameSite=Strict; Max-Age=\d+$/);
+    assert.ok(Number(cookie.split('Max-Age=')[1]) <= 900);
+    const me = () => fetch(origin + '/api/auth/me', {headers:{cookie}});
+    assert.equal((await (await me()).json()).session.role, 'creator');
+    assert.equal((await fetch(origin + '/api/stories', {headers:{cookie}})).status, 403);
+    delete process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW;
+    assert.equal((await me()).status, 401);
+    assert.equal((await login()).status, 401);
+    process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW = 'true';
+    process.env.NODE_ENV = 'production';
+    assert.equal((await login()).status, 401);
+    assert.equal(calls, 2);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+
+test('email preview rendering is limited to direct opted-in loopback requests', () => {
+  const oldMode = process.env.NODE_ENV;
+  const oldPreview = process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW;
+  try {
+    process.env.NODE_ENV = 'test';
+    process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW = 'true';
+    const req = {socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:3000'}};
+    assert.equal(isLoopbackAccountPreviewRequest(req), true);
+    for (const name of ['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto']) {
+      assert.equal(isLoopbackAccountPreviewRequest({...req,headers:{...req.headers,[name]:''}}), false);
+    }
+    assert.equal(isLoopbackAccountPreviewRequest({...req,headers:{host:'storyengine.example.test'}}), false);
+    assert.equal(isLoopbackAccountPreviewRequest({...req,socket:{remoteAddress:'192.0.2.7'}}), false);
+    process.env.NODE_ENV = 'production';
+    assert.equal(isLoopbackAccountPreviewRequest(req), false);
+  } finally {
+    for (const [key,value] of [['NODE_ENV',oldMode],['STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW',oldPreview]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });

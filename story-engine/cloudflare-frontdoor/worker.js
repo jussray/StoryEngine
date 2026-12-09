@@ -33,6 +33,10 @@ export function runtimeOrigin(env) {
     return null;
   }
 
+  // Reserved invalid hosts must fail closed before any outbound request.
+  const hostname = parsed.hostname.replace(/\.$/, '');
+  if (hostname === 'invalid' || hostname.endsWith('.invalid')) return null;
+
   const localhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
   if (parsed.protocol === 'https:') return parsed.origin;
   if (parsed.protocol === 'http:' && localhost) return parsed.origin;
@@ -126,6 +130,13 @@ export default {
       return await fetch(new Request(target, request));
     } catch {
       return unavailable(502, 'StoryEngine runtime is temporarily unavailable.');
-    }
+    }  },
+  // The existing cron has no authorized workload; never forward it to runtime.
+  scheduled(controller) {
+    console.log(JSON.stringify({
+      event: 'storyengine.cron.noop',
+      cron: controller.cron,
+      scheduledTime: controller.scheduledTime
+    }));
   }
 };
