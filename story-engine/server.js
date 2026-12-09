@@ -11,7 +11,7 @@ import db from './config/db.js';
 import { createRouter } from './lib/miniRouter.js';
 import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
 import { enforcePageAccess } from './lib/pageGuard.js';
-import { resolvePublicPath } from './lib/staticPath.js';
+import { createPublicAssetLookup } from './lib/staticAssetIndex.js';
 import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
 import { filterOodaRecordsForIdentity, startOODALoop } from './lib/oodaProcessor.js';
 import { startRuntimeScheduler } from './lib/runtimeDispatcher.js';
@@ -59,6 +59,7 @@ import videoEngineRoutes from './routes/videoEngine.js';
 import imageEngineRoutes from './routes/imageEngine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const publicAsset = createPublicAssetLookup(join(__dirname, 'public'));
 const PORT = process.env.PORT || 3000;
 const API_MAX_BODY_BYTES = Number(process.env.API_MAX_BODY_BYTES || 2 * 1024 * 1024);
 const RUNTIME_IDENTITY = runtimeIdentitySnapshot();
@@ -250,7 +251,7 @@ const server = createServer((req, res) => {
   let urlPath = req.url.split('?')[0];
   if (urlPath === '/') urlPath = '/front_door.html';
 
-  const filePath = resolvePublicPath(join(__dirname, 'public'), urlPath);
+  const filePath = publicAsset(urlPath);
   if (!filePath) {
     res.writeHead(404);
     res.end('Not found');
