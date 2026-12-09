@@ -165,6 +165,13 @@
       .view { gap: 18px; }
     }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  
+    /* Historic polaroids: in-flow, inside the authenticated creator card. */
+    #frontView .collage { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; width: 100%; margin: 0 0 18px; min-width: 0; }
+    #frontView .polaroid { min-width: 0; margin: 0; padding: 4px; border-radius: 4px; background: #f5efe2; color: #3a2d4a; text-align: center; }
+    #frontView .polaroid img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 2px; }
+    #frontView .polaroid span { display: block; font-size: 10px; line-height: 1.25; overflow-wrap: anywhere; padding-top: 4px; }
+    @media (max-width: 420px) { #frontView .collage { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   </style>
 </head>
 <body>
@@ -236,6 +243,28 @@
       </aside>
 
       <div class="story-glass creator-glass">
+        <div class="collage" aria-hidden="true">
+        <figure class="polaroid">
+          <img src="/assets/story/panel-headphones.jpg" alt="" width="236" height="281" loading="lazy" />
+          <span>Anime</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-moonlit-castle.jpg" alt="" width="236" height="336" loading="lazy" />
+          <span>Cinematic</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-landscape-castle.jpg" alt="" width="271" height="336" loading="lazy" />
+          <span>Fantasy</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-lanterns-cat.jpg" alt="" width="221" height="416" loading="lazy" />
+          <span>Cartoon</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-dragon.jpg" alt="" width="246" height="281" loading="lazy" />
+          <span>Comic</span>
+        </figure>
+      </div>
         <div class="front-copy">
           <p class="eyebrow">✦ Create your next world</p>
           <h1 id="frontTitle">What do you want to create?</h1>
