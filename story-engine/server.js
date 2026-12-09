@@ -9,16 +9,17 @@ import { dirname } from 'node:path';
 
 import db from './config/db.js';
 import { createRouter } from './lib/miniRouter.js';
-import { requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
+import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
 import { enforcePageAccess } from './lib/pageGuard.js';
-import { resolvePublicPath } from './lib/staticPath.js';
-import { startOODALoop } from './lib/oodaProcessor.js';
+import { createPublicAssetLookup } from './lib/staticAssetIndex.js';
+import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
+import { filterOodaRecordsForIdentity, startOODALoop } from './lib/oodaProcessor.js';
 import { startRuntimeScheduler } from './lib/runtimeDispatcher.js';
 import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
 import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
-import authSessionRoutes from './routes/authSession.js';
+import authSessionRoutes, { isLocalAccountLogin, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -55,8 +56,10 @@ import artifactRoutes from './routes/artifacts.js';
 import revenueRoutes from './routes/revenue.js';
 import syncAvenueRoutes from './routes/syncAvenue.js';
 import videoEngineRoutes from './routes/videoEngine.js';
+import imageEngineRoutes from './routes/imageEngine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const publicAsset = createPublicAssetLookup(join(__dirname, 'public'));
 const PORT = process.env.PORT || 3000;
 const API_MAX_BODY_BYTES = Number(process.env.API_MAX_BODY_BYTES || 2 * 1024 * 1024);
 const RUNTIME_IDENTITY = runtimeIdentitySnapshot();
@@ -74,13 +77,8 @@ const DOCUMENT_CSP = [
   "form-action 'self'"
 ].join('; ');
 
-const MIME = {
-  '.html': 'text/html',
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.ico': 'image/x-icon'
-};
+// Configure durable auth before accepting any session-bearing request.
+configureSessionStore(db);
 
 const router = createRouter({ maxBodyBytes: API_MAX_BODY_BYTES });
 router.use('/api', requestContext);
@@ -90,16 +88,16 @@ router.use('/api', (req, res, next) => {
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
   return requireAuth(req, res, next);
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
   return enforceWorkspaceAccess(req, res, next);
 });
 router.use('/api/control-room', enforceOperatorApiBoundary);
-authSessionRoutes(router, db);
+authSessionRoutes(router);
 storyRoutes(router, db);
 outlineRoutes(router, db);
 chapterRoutes(router, db);
@@ -136,8 +134,9 @@ artifactRoutes(router, db);
 revenueRoutes(router, db);
 syncAvenueRoutes(router, db);
 videoEngineRoutes(router, db);
+imageEngineRoutes(router, db);
 
-const oodaClients = new Set();
+const oodaClients = new Map();
 let latestIncidents = [];
 
 function sendSse(res, name, data) {
@@ -145,12 +144,23 @@ function sendSse(res, name, data) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
+function workspaceIdentitySnapshot(identity = {}) {
+  return {
+    workspace_ids: Array.isArray(identity?.workspace_ids)
+      ? identity.workspace_ids.map(String)
+      : []
+  };
+}
+
 function broadcastIncidents(incidents) {
   latestIncidents = incidents;
-  for (const res of oodaClients) sendSse(res, 'incidents', incidents);
+  for (const [res, identity] of oodaClients) {
+    sendSse(res, 'incidents', filterOodaRecordsForIdentity(incidents, identity));
+  }
 }
 
 function openOodaStream(req, res) {
+  const identity = workspaceIdentitySnapshot(req.auth);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-store',
@@ -158,8 +168,8 @@ function openOodaStream(req, res) {
     'X-Accel-Buffering': 'no'
   });
   sendSse(res, 'heartbeat', { t: Date.now(), request_id: req.request_id });
-  sendSse(res, 'incidents', latestIncidents);
-  oodaClients.add(res);
+  sendSse(res, 'incidents', filterOodaRecordsForIdentity(latestIncidents, identity));
+  oodaClients.set(res, identity);
   req.on('close', () => oodaClients.delete(res));
 }
 
@@ -173,7 +183,7 @@ function setPublicSecurityHeaders(res, contentType) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
 }
 
-function serveStatic(filePath, ext, res) {
+function serveStatic(filePath, ext, res, { accountPreview = false } = {}) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -186,10 +196,10 @@ function serveStatic(filePath, ext, res) {
       ? html
       : html.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
     res.writeHead(200, { 'Content-Type': MIME[ext] });
-    res.end(injected);
+    res.end(accountPreview ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-local-account-preview">') : injected);
     return;
   }
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'text/plain' });
+  res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
   res.end(readFileSync(filePath));
 }
 
@@ -241,7 +251,7 @@ const server = createServer((req, res) => {
   let urlPath = req.url.split('?')[0];
   if (urlPath === '/') urlPath = '/front_door.html';
 
-  const filePath = resolvePublicPath(join(__dirname, 'public'), urlPath);
+  const filePath = publicAsset(urlPath);
   if (!filePath) {
     res.writeHead(404);
     res.end('Not found');
@@ -251,7 +261,9 @@ const server = createServer((req, res) => {
 
   if (ext === '.html' || ext === '.js') {
     enforcePageAccess(urlPath, req, res, () => {
-      if (existsSync(filePath)) serveStatic(filePath, ext, res);
+      if (existsSync(filePath)) serveStatic(filePath, ext, res, {
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+      });
       else {
         res.writeHead(404);
         res.end('Not found');
@@ -260,7 +272,9 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (existsSync(filePath)) serveStatic(filePath, ext, res);
+  if (existsSync(filePath)) serveStatic(filePath, ext, res, {
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+      });
   else {
     res.writeHead(404);
     res.end('Not found');
@@ -271,7 +285,13 @@ server.requestTimeout = Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 120_000);
 server.headersTimeout = Number(process.env.HTTP_HEADERS_TIMEOUT_MS || 15_000);
 server.keepAliveTimeout = Number(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || 5_000);
 
-startOODALoop(db, 30_000, incidents => {
+// Browser fixtures are inserted after startup; only the test process can
+// shorten the polling interval. Production keeps its original cadence.
+const testOodaInterval = Number(process.env.OODA_INTERVAL_MS);
+const oodaInterval = process.env.NODE_ENV === 'test' && Number.isFinite(testOodaInterval)
+  ? Math.max(250, Math.min(30_000, testOodaInterval))
+  : 30_000;
+startOODALoop(db, oodaInterval, incidents => {
   console.log(`[OODA] Active incidents: ${incidents.length}`);
   broadcastIncidents(incidents);
 });

@@ -4,6 +4,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { json } from '../lib/miniRouter.js';
 import { requireRole, requireWorkspaceAccess } from '../lib/securityContext.js';
+import { MOTION_LADDER, MOTION_RENDERER_OPTIONS, validateVisualWonder } from '../lib/visualWonder.js';
 import {
   VIDEO_ENGINE_OPTIONS,
   createStoryVideoJob,
@@ -49,6 +50,7 @@ import {
   releaseRenderLease
 } from '../lib/videoRenderLedger.js';
 import { attachSyncAvenueToStoryVideoJob } from '../lib/syncAvenue.js';
+import { heygenReadiness, submitHeygenShot, getHeygenAttempt, refreshHeygenShot } from '../lib/heygenProvider.js';
 import { bindSyncAvenueRendererDirections } from '../lib/syncAvenueRendererBridge.js';
 
 function publicFailures(error) {
@@ -102,6 +104,12 @@ export default function videoEngineRoutes(router, db) {
   router.get('/api/video-engine/options', (req, res) => {
     json(res, 200, {
       ...VIDEO_ENGINE_OPTIONS,
+      motion: {
+        policy: 'lowest_sufficient_motion',
+        ladder: MOTION_LADDER,
+        renderer_classes: MOTION_RENDERER_OPTIONS,
+        vendor_binding_allowed: false
+      },
       shot_editor: storyVideoShotEditorOptions(),
       composition_profiles: VIDEO_COMPOSITION_PROFILES,
       render_router: {
@@ -120,6 +128,61 @@ export default function videoEngineRoutes(router, db) {
     catch { json(res, 200, { renderer: 'comfyui_wan22_ti2v_5b_v2', ready: false, primary_lane: 'self_hosted_open_weight', vendor_credit_required: false, blockers: [{ id: 'GPU-UNKNOWN', code: 'OPEN_RENDER_STATUS_UNKNOWN', reason: 'Renderer status could not be verified.' }], authority: 'none' }); }
   });
 
+  // Avatar-video fallback only. No public or creator-level route may spend provider credits.
+  // FCR retains release authority; these endpoints never claim finished-media proof.
+  router.get('/api/video-engine/heygen/status', requireRole('administrator'), (req, res) => {
+    json(res, 200, heygenReadiness());
+  });
+
+  router.post('/api/video-engine/jobs/:job_id/heygen', requireRole('administrator'), async (req, res) => {
+    try {
+      const job = getStoryVideoJob(db, req.params.job_id);
+      if (!job) return json(res, 404, { error: 'Video job not found.' });
+      if (!requireWorkspaceAccess(req, res, job.workspace_id)) return;
+      // The gate can rewrite the persisted blueprint and invalidate the old cookie.
+      // Never reserve provider spend against the pre-normalization job snapshot.
+      const { job: currentJob } = ensureStoryVideoContinuityGate(db, job.job_id);
+      const attempt = await submitHeygenShot(db, currentJob, req.body || {});
+      json(res, attempt.reused ? 200 : 202, attempt);
+    } catch (error) {
+      const code = error?.code || 'HEYGEN_PROVIDER_FAILED';
+      const status = code === 'HEYGEN_JOB_NOT_FOUND' || code === 'HEYGEN_SHOT_NOT_FOUND' ? 404
+        : code === 'HEYGEN_PREVIEW_REQUIRED' || code === 'HEYGEN_STALE_PLAN' || code === 'HEYGEN_REQUEST_CONFLICT' || code === 'SHOT_CONTINUITY_CONTRACT_BLOCKED' ? 409
+        : code === 'HEYGEN_DISABLED' ? 503 : 400;
+      json(res, status, {
+        code,
+        error: error?.code ? error.message : 'HeyGen request failed before a verified provider result.'
+      });
+    }
+  });
+
+  router.get('/api/video-engine/jobs/:job_id/heygen/:attempt_id', requireRole('administrator'), (req, res) => {
+    try {
+      const job = getStoryVideoJob(db, req.params.job_id);
+      if (!job) return json(res, 404, { error: 'Video job not found.' });
+      if (!requireWorkspaceAccess(req, res, job.workspace_id)) return;
+      const attempt = getHeygenAttempt(db, job, req.params.attempt_id);
+      json(res, attempt ? 200 : 404, attempt || { error: 'HeyGen attempt not found.' });
+    } catch {
+      json(res, 500, { error: 'HeyGen attempt could not be read.' });
+    }
+  });
+
+  router.post('/api/video-engine/jobs/:job_id/heygen/:attempt_id/refresh', requireRole('administrator'), async (req, res) => {
+    try {
+      const job = getStoryVideoJob(db, req.params.job_id);
+      if (!job) return json(res, 404, { error: 'Video job not found.' });
+      if (!requireWorkspaceAccess(req, res, job.workspace_id)) return;
+      const attempt = await refreshHeygenShot(db, job, req.params.attempt_id);
+      json(res, 200, attempt);
+    } catch (error) {
+      const code = error?.code || 'HEYGEN_REFRESH_FAILED';
+      json(res, code === 'HEYGEN_ATTEMPT_NOT_FOUND' ? 404 : code === 'HEYGEN_STALE_PLAN' ? 409 : code === 'HEYGEN_DISABLED' ? 503 : 500, {
+        code, error: error?.code ? error.message : 'HeyGen status could not be verified.'
+      });
+    }
+  });
+
   router.get('/api/video-engine/control-room', (req, res) => {
     requireRole('administrator')(req, res, () => {
       try { json(res, 200, storyVideoEngineOverview(db)); }
@@ -132,10 +195,29 @@ export default function videoEngineRoutes(router, db) {
     if (!workspaceId) return json(res, 400, { error: 'workspace_id is required.' });
     if (!requireWorkspaceAccess(req, res, workspaceId)) return;
     try {
+      const visualWonder = validateVisualWonder(req.body || {});
+      const requestedAspectRatio = String(req.body?.aspect_ratio || '16:9').trim();
+      const motionAspectRatio = visualWonder?.motion_brief?.aspect_ratio;
+      if (motionAspectRatio && motionAspectRatio !== requestedAspectRatio) {
+        return json(res, 400, {
+          error: 'MOTION_BRIEF_ASPECT_RATIO_MISMATCH',
+          requested_aspect_ratio: requestedAspectRatio,
+          motion_brief_aspect_ratio: motionAspectRatio
+        });
+      }
+      if (visualWonder?.motion_brief?.requires_generative_provider === true) {
+        return json(res, 409, {
+          error: 'GENERATIVE_RENDERER_UNAVAILABLE',
+          state: 'provider_required',
+          motion_level: visualWonder.motion_brief.level,
+          required_renderer: visualWonder.motion_brief.renderer,
+          provider_generation_enabled: false
+        });
+      }
       const created = createStoryVideoJob(db, req.body || {});
       const synchronized = attachSyncAvenueToStoryVideoJob(db, created, req.body || {});
       const renderBound = bindSyncAvenueRendererDirections(db, synchronized);
-      json(res, 201, renderBound);
+      json(res, 201, { ...renderBound, visual_wonder: visualWonder });
     } catch (error) {
       json(res, /not found/i.test(error.message) ? 404 : 400, {
         error: error.message,

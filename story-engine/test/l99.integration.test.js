@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-import { evaluateReleaseGate } from '../lib/releaseGate.js';
+import { evaluateReleaseGate, persistReleaseGate } from '../lib/releaseGate.js';
 import { enqueueRuntime } from '../lib/runtimeDispatcher.js';
 import { getRetentionStatus, runEventRetention } from '../lib/eventRetention.js';
 import { upsertCreativeProfile } from '../lib/creativeProfile.js';
@@ -149,4 +149,23 @@ test('Retention compacts resolved correlations and preserves active incident cor
   assert.equal(compacted[0].correlation_id, 'corr-safe');
   assert.equal(status.compacted_episode_count, 1);
   db.close();
+});
+
+
+test('Release Gate blocks malformed threshold inputs and records consistent audit checks', () => {
+  const db = createDb();
+  try {
+    const workspaceId = seedHealthyWorkspace(db);
+    assert.equal(evaluateReleaseGate(db, workspaceId).status, 'READY');
+    for (const [option, check] of [['confidenceThreshold', 'confidence'], ['p99Limit', 'latency']]) {
+      for (const value of ['invalid', Infinity, -1, {}, true, ' ', 0]) {
+        const gate = persistReleaseGate(db, workspaceId, 'release_check', { [option]: value });
+        assert.equal(gate.status, 'BLOCKED');
+        assert.equal(gate.checks.find(item => item.name === check).passed, false);
+      }
+    }
+    assert.equal(evaluateReleaseGate(db, workspaceId, { confidenceThreshold: '75', p99Limit: '2000' }).status, 'READY');
+  } finally {
+    db.close();
+  }
 });

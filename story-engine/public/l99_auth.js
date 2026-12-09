@@ -8,11 +8,6 @@
     }
   }
 
-  function askBootstrapKey() {
-    const entered = window.prompt('Enter the L99 bootstrap key for this session:');
-    return String(entered || '').trim();
-  }
-
   // Older builds persisted the bootstrap credential in web storage. Purge that
   // state immediately. New credentials remain in memory only long enough to be
   // exchanged for the server-issued HttpOnly SameSite session cookie.
@@ -30,16 +25,25 @@
     return response.json().catch(() => null);
   }
 
+  // A public visitor never receives a native credential prompt.
+  // Only the intentional in-page sign-in flow may exchange an access key.
   async function establishSession() {
     const existing = await currentSession();
     if (existing?.authenticated) {
       purgeLegacyBootstrapKey();
       return existing;
     }
+    const error = new Error('Sign in to continue creating.');
+    error.code = 'AUTH_REQUIRED';
+    throw error;
+  }
 
-    const key = askBootstrapKey();
-    if (!key) throw new Error('Authentication required.');
-
+  // Public account entry uses an explicit, styled sign-in form rather than
+  // a browser prompt. The key is exchanged for an HttpOnly SameSite cookie
+  // and is never saved in browser storage.
+  async function signInWithAccessKey(entered) {
+    const key = String(entered || '').trim();
+    if (!key) throw new Error('Enter your access key.');
     try {
       const response = await originalFetch('/api/auth/session', {
         method: 'POST',
@@ -48,13 +52,33 @@
         body: '{}'
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || `Authentication failed (${response.status}).`);
+      if (!response.ok || !payload.authenticated) throw new Error('Sign-in failed. Check your access key.');
+      sessionPromise = Promise.resolve(payload);
       return payload;
     } finally {
-      // The lexical key reference becomes unreachable after this call returns;
-      // there is deliberately no localStorage/sessionStorage persistence path.
       purgeLegacyBootstrapKey();
     }
+  }
+
+  async function signInWithEmail(email, password) {
+    if (!document.querySelector('meta[name="storyengine-local-account-preview"]')) {
+      throw new Error('Email sign-in is not available here.');
+    }
+    const response = await originalFetch('/api/auth/public-account/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    if (response.status === 429) throw new Error('Too many attempts. Wait a minute and try again.');
+    if (response.status === 401) throw new Error('Check your email and password and make sure your email is confirmed.');
+    if (!response.ok) throw new Error('Email sign-in is unavailable. Try again later.');
+    const session = await currentSession();
+    if (!session?.authenticated || session.session?.role !== 'creator') {
+      throw new Error('A creator session could not be verified.');
+    }
+    sessionPromise = Promise.resolve(session);
+    return session;
   }
 
   function ensureSession() {
@@ -69,6 +93,9 @@
 
   window.L99Auth = {
     ensureSession,
+    signInWithAccessKey,
+    signInWithEmail,
+    signInWithKey: signInWithAccessKey,
     currentSession,
     async logout() {
       await originalFetch('/api/auth/logout', {
@@ -95,5 +122,7 @@
     });
   };
 
-  void ensureSession().catch(() => {});
+  if (!document.querySelector('meta[name="storyengine-manual-auth"]')) {
+    void ensureSession().catch(() => {});
+  }
 })();
