@@ -11,7 +11,7 @@ import db from './config/db.js';
 import { createRouter } from './lib/miniRouter.js';
 import { configureSessionStore, requestContext, requireAuth, enforceWorkspaceAccess, enforceOperatorApiBoundary, securitySnapshot } from './lib/securityContext.js';
 import { enforcePageAccess } from './lib/pageGuard.js';
-import { resolvePublicPath } from './lib/staticPath.js';
+import { createPublicAssetLookup } from './lib/staticAssetIndex.js';
 import { MIME_TYPES as MIME, contentTypeFor } from './lib/mimeTypes.js';
 import { filterOodaRecordsForIdentity, startOODALoop } from './lib/oodaProcessor.js';
 import { startRuntimeScheduler } from './lib/runtimeDispatcher.js';
@@ -19,7 +19,7 @@ import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
 import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
-import authSessionRoutes, { isLocalAccountLogin } from './routes/authSession.js';
+import authSessionRoutes, { isLocalAccountLogin, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -59,6 +59,7 @@ import videoEngineRoutes from './routes/videoEngine.js';
 import imageEngineRoutes from './routes/imageEngine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const publicAsset = createPublicAssetLookup(join(__dirname, 'public'));
 const PORT = process.env.PORT || 3000;
 const API_MAX_BODY_BYTES = Number(process.env.API_MAX_BODY_BYTES || 2 * 1024 * 1024);
 const RUNTIME_IDENTITY = runtimeIdentitySnapshot();
@@ -182,7 +183,7 @@ function setPublicSecurityHeaders(res, contentType) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
 }
 
-function serveStatic(filePath, ext, res) {
+function serveStatic(filePath, ext, res, { accountPreview = false } = {}) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -195,7 +196,7 @@ function serveStatic(filePath, ext, res) {
       ? html
       : html.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
     res.writeHead(200, { 'Content-Type': MIME[ext] });
-    res.end(injected);
+    res.end(accountPreview ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-local-account-preview">') : injected);
     return;
   }
   res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
@@ -250,7 +251,7 @@ const server = createServer((req, res) => {
   let urlPath = req.url.split('?')[0];
   if (urlPath === '/') urlPath = '/front_door.html';
 
-  const filePath = resolvePublicPath(join(__dirname, 'public'), urlPath);
+  const filePath = publicAsset(urlPath);
   if (!filePath) {
     res.writeHead(404);
     res.end('Not found');
@@ -260,7 +261,9 @@ const server = createServer((req, res) => {
 
   if (ext === '.html' || ext === '.js') {
     enforcePageAccess(urlPath, req, res, () => {
-      if (existsSync(filePath)) serveStatic(filePath, ext, res);
+      if (existsSync(filePath)) serveStatic(filePath, ext, res, {
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+      });
       else {
         res.writeHead(404);
         res.end('Not found');
@@ -269,7 +272,9 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (existsSync(filePath)) serveStatic(filePath, ext, res);
+  if (existsSync(filePath)) serveStatic(filePath, ext, res, {
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+      });
   else {
     res.writeHead(404);
     res.end('Not found');

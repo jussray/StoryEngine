@@ -60,6 +60,27 @@
     }
   }
 
+  async function signInWithEmail(email, password) {
+    if (!document.querySelector('meta[name="storyengine-local-account-preview"]')) {
+      throw new Error('Email sign-in is not available here.');
+    }
+    const response = await originalFetch('/api/auth/public-account/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    if (response.status === 429) throw new Error('Too many attempts. Wait a minute and try again.');
+    if (response.status === 401) throw new Error('Check your email and password and make sure your email is confirmed.');
+    if (!response.ok) throw new Error('Email sign-in is unavailable. Try again later.');
+    const session = await currentSession();
+    if (!session?.authenticated || session.session?.role !== 'creator') {
+      throw new Error('A creator session could not be verified.');
+    }
+    sessionPromise = Promise.resolve(session);
+    return session;
+  }
+
   function ensureSession() {
     if (!sessionPromise) {
       sessionPromise = establishSession().catch(error => {
@@ -73,6 +94,7 @@
   window.L99Auth = {
     ensureSession,
     signInWithAccessKey,
+    signInWithEmail,
     signInWithKey: signInWithAccessKey,
     currentSession,
     async logout() {
