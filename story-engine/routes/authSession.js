@@ -1,14 +1,60 @@
+import { authenticatePublicAccountPassword, resolvePublicAuthTarget } from '../lib/publicAccountIdentity.js';
 import { json } from '../lib/miniRouter.js';
 import {
   authSnapshot,
   clearSessionCookie,
   issueSession,
+  publicAccountLocalPreviewEnabled,
   requestSessionToken,
   revokeSession,
   sessionCookie
 } from '../lib/securityContext.js';
 
-export default function authSessionRoutes(router) {
+const LOCAL_LOGIN = '/api/auth/public-account/login';
+
+export function isLoopbackAccountPreviewRequest(req) {
+  return publicAccountLocalPreviewEnabled()
+    && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress || '')
+    && /^(localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/.test(req.headers?.host || '')
+    && !['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'].some(
+      name => Object.hasOwn(req.headers || {}, name)
+    );
+}
+
+
+export function isLocalAccountLogin(req, pathname) {
+  return publicAccountLocalPreviewEnabled() && req.method === 'POST' && pathname === LOCAL_LOGIN;
+}
+
+export default function authSessionRoutes(router, { authenticate = authenticatePublicAccountPassword } = {}) {
+  let windowStart = 0;
+  let attempts = 0;
+
+  router.post(LOCAL_LOGIN, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!publicAccountLocalPreviewEnabled()) return json(res, 404, {error:'not_found'});
+    const host = req.headers?.host || '';
+    const origin = req.headers?.origin || '';
+    if (!isLoopbackAccountPreviewRequest(req) ||
+        origin !== 'http://' + host ||
+        !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+      return json(res, 403, {error:'local_account_preview_only'});
+    }
+    if (!resolvePublicAuthTarget()) return json(res, 503, {error:'public_account_auth_not_configured'});
+    const now = Date.now();
+    if (now - windowStart >= 60_000) { windowStart = now; attempts = 0; }
+    if (++attempts > 12) return json(res, 429, {error:'too_many_attempts'});
+    try {
+      const identity = await authenticate(req.body?.email, req.body?.password);
+      if (!identity) return json(res, 401, {error:'invalid_sign_in'});
+      const session = issueSession({...identity, type:'public_account_local_preview'});
+      res.setHeader('Set-Cookie', sessionCookie(session.token, session.max_age_seconds));
+      return json(res, 201, {authenticated:true});
+    } catch {
+      return json(res, 503, {error:'public_account_auth_unavailable'});
+    }
+  });
+
   router.post('/api/auth/session', (req, res) => {
     if (req.auth?.type === 'session') {
       return json(res, 200, { authenticated: true, session: authSnapshot(req) });
