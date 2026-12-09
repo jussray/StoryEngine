@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 
 import { createRouter } from '../lib/miniRouter.js';
 import { requestContext, requireAuth } from '../lib/securityContext.js';
-import authSessionRoutes, { isLocalAccountLogin } from '../routes/authSession.js';
+import authSessionRoutes, { isLocalAccountLogin, isLoopbackAccountPreviewRequest } from '../routes/authSession.js';
 
 function responseRecorder() {
   return {
@@ -217,6 +217,30 @@ test('local account login is opt-in, origin-bound, and mints only a short opaque
   } finally {
     await new Promise(resolve => server.close(resolve));
     for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+
+test('email preview rendering is limited to direct opted-in loopback requests', () => {
+  const oldMode = process.env.NODE_ENV;
+  const oldPreview = process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW;
+  try {
+    process.env.NODE_ENV = 'test';
+    process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW = 'true';
+    const req = {socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:3000'}};
+    assert.equal(isLoopbackAccountPreviewRequest(req), true);
+    for (const name of ['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto']) {
+      assert.equal(isLoopbackAccountPreviewRequest({...req,headers:{...req.headers,[name]:''}}), false);
+    }
+    assert.equal(isLoopbackAccountPreviewRequest({...req,headers:{host:'storyengine.example.test'}}), false);
+    assert.equal(isLoopbackAccountPreviewRequest({...req,socket:{remoteAddress:'192.0.2.7'}}), false);
+    process.env.NODE_ENV = 'production';
+    assert.equal(isLoopbackAccountPreviewRequest(req), false);
+  } finally {
+    for (const [key,value] of [['NODE_ENV',oldMode],['STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW',oldPreview]]) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
