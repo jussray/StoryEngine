@@ -110,7 +110,9 @@ test('all operator SSE endpoints require a server-issued administrator session',
 
   expect((await page.context().request.post('/api/auth/logout')).status()).toBe(200);
   await establishBrowserSession(page);
-  await page.goto('/guardrails');
+  // The public guardrails document intentionally disallows network connections.
+  const operatorPage = await page.goto('/control_room.html');
+  expect(operatorPage?.status()).toBe(200);
 
   const payloadShapes = await page.evaluate(async (endpoints) => Promise.all(endpoints.map(({ path, eventType, array }) =>
     new Promise((resolve, reject) => {
