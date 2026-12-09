@@ -12,6 +12,16 @@ import {
 
 const LOCAL_LOGIN = '/api/auth/public-account/login';
 
+export function isLoopbackAccountPreviewRequest(req) {
+  return publicAccountLocalPreviewEnabled()
+    && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress || '')
+    && /^(localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/.test(req.headers?.host || '')
+    && !['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'].some(
+      name => Object.hasOwn(req.headers || {}, name)
+    );
+}
+
+
 export function isLocalAccountLogin(req, pathname) {
   return publicAccountLocalPreviewEnabled() && req.method === 'POST' && pathname === LOCAL_LOGIN;
 }
@@ -25,11 +35,8 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
     if (!publicAccountLocalPreviewEnabled()) return json(res, 404, {error:'not_found'});
     const host = req.headers?.host || '';
     const origin = req.headers?.origin || '';
-    const peer = req.socket?.remoteAddress || '';
-    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer) ||
-        !/^(localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/.test(host) ||
+    if (!isLoopbackAccountPreviewRequest(req) ||
         origin !== 'http://' + host ||
-        req.headers['x-forwarded-for'] || req.headers.forwarded ||
         !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
       return json(res, 403, {error:'local_account_preview_only'});
     }
