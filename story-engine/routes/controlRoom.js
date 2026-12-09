@@ -12,7 +12,12 @@ import { campaignStudioOverview } from '../lib/campaignStudio.js';
 import { founderEconomicsOverview } from '../lib/bootstrapEngine.js';
 import { ipSeedOverview } from '../lib/ipSeedMemoryGraph.js';
 import { llmRoutingSnapshot } from '../lib/llmClient.js';
-import { authSnapshot, requireRole, requireWorkspaceAccess } from '../lib/securityContext.js';
+import { authSnapshot, requireRole, requireWorkspaceAccess, requireGlobalAdministrator } from '../lib/securityContext.js';
+import {
+  ProductBuildDirectiveValidationError,
+  executeProductBuildDirective,
+  isFounderControlRoomProductController,
+} from '../lib/productBuildControl.js';
 import {
   OPERATOR_PROFILE_OPTIONS,
   getOperatorSummary,
@@ -103,8 +108,65 @@ function lineageHealth(db) {
   };
 }
 
-function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed) {
-function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudio, founderEconomics, llm) {
+function continuityEvidenceSignals(db) {
+  if (!tableExists(db, 'stories') || !tableExists(db, 'lindymode_state') || !tableExists(db, 'lindymode_incidents')) {
+    return {
+      status: 'unknown',
+      label: 'Unknown',
+      story_count: 0,
+      evaluated_story_count: 0,
+      active_incident_count: 0,
+      critical_incident_count: 0,
+      evidence_complete: false
+    };
+  }
+
+  const storyCount = Number(db.prepare('SELECT COUNT(*) AS count FROM stories').get()?.count || 0);
+  const evaluatedStoryCount = Number(db.prepare(`
+    SELECT COUNT(DISTINCT s.workspace_id) AS count
+    FROM stories s
+    JOIN lindymode_state ls ON ls.workspace_id = s.workspace_id
+    WHERE ls.version > 0
+  `).get()?.count || 0);
+  const activeIncidentCount = Number(db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM lindymode_incidents
+    WHERE status = 'active'
+  `).get()?.count || 0);
+  const criticalIncidentCount = Number(db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM lindymode_incidents
+    WHERE status = 'active' AND severity = 'sev3'
+  `).get()?.count || 0);
+
+  let status = 'unknown';
+  let label = 'Unknown';
+  if (criticalIncidentCount > 0) {
+    status = 'critical';
+    label = 'Critical';
+  } else if (activeIncidentCount > 0) {
+    status = 'watch';
+    label = 'Needs review';
+  } else if (storyCount === 0) {
+    status = 'idle';
+    label = 'No stories';
+  } else if (evaluatedStoryCount === storyCount) {
+    status = 'ok';
+    label = 'Healthy';
+  }
+
+  return {
+    status,
+    label,
+    story_count: storyCount,
+    evaluated_story_count: evaluatedStoryCount,
+    active_incident_count: activeIncidentCount,
+    critical_incident_count: criticalIncidentCount,
+    evidence_complete: storyCount > 0 && evaluatedStoryCount === storyCount
+  };
+}
+
+function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed, continuity) {
   const running = Number(snapshot.overview?.running_dispatches || 0);
   const failed = Number(snapshot.overview?.runtime_failures || 0);
   const gateBlocked = Number(snapshot.overview?.release_gate_blocked_count || 0);
@@ -114,7 +176,7 @@ function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudi
     { key: 'ghost', label: 'Ghost', status: brain.current?.current_stage === 'ghost' ? 'running' : 'ok' },
     { key: 'blader', label: 'Blader', status: blader.below_threshold_count ? 'watch' : blader.last_run ? 'ok' : 'idle' },
     { key: 'ip_seed', label: 'IP Seed', status: ipSeed.refresh_needed_count ? 'watch' : ipSeed.seed_count ? 'ready' : 'idle' },
-    { key: 'lindymode', label: 'Lindymode', status: snapshot.incidents?.length ? 'watch' : 'ok' },
+    { key: 'lindymode', label: 'Lindymode', status: continuity.status },
     { key: 'ooda', label: 'OODA Loop', status: 'running' },
     { key: 'redteam', label: 'Redteam', status: brain.current?.current_stage?.startsWith('redteam') ? 'running' : 'ok' },
     { key: 'runtime', label: 'Runtime', status: failed ? 'error' : running ? 'running' : 'ok' },
@@ -130,6 +192,45 @@ function pipelineHealth(snapshot, memory, brain, growth, ipStudio, campaignStudi
   ];
 }
 
+// Project observed seed events only; never infer stage completion from an older
+// aggregate receipt or treat a historical receipt as current release authority.
+function seedValidationReceipts(db) {
+  if (!tableExists(db, 'events')) return [];
+  const rows = db.prepare(`
+    SELECT id, workspace_id, payload, created_at
+    FROM events
+    WHERE event_type='story_blueprint.seed_gate_completed' AND mode='story_blueprint'
+    ORDER BY created_at DESC, id DESC LIMIT 25
+  `).all();
+  const allowed = new Set(['completed', 'blocked', 'not_run']);
+  return rows.map(row => {
+    const payload = safeJson(row.payload, null);
+    const raw = payload?.phase_statuses;
+    const phases = Object.fromEntries(
+      ['lindymode_validation', 'ooda_decision', 'redteam_seed_check'].map(key =>
+        [key, allowed.has(raw?.[key]) ? raw[key] : 'unknown'])
+    );
+    const signature = Object.values(phases).join('/');
+    const expected = {
+      'completed/completed/completed': 'conversion_ready',
+      'blocked/not_run/not_run': 'blocked_lindymode',
+      'completed/blocked/not_run': 'blocked_ooda',
+      'completed/completed/blocked': 'blocked_redteam'
+    }[signature];
+    const status = expected && payload?.status === expected &&
+      (expected !== 'conversion_ready' || (typeof payload.ooda_decision_id === 'string' && payload.ooda_decision_id.length > 0))
+      ? expected : 'unknown';
+    return {
+      event_id: Number(row.id),
+      workspace_id: row.workspace_id,
+      observed_at: Number(row.created_at),
+      status,
+      phases,
+      evidence_scope: 'historical_event_only'
+    };
+  });
+}
+
 export function buildControlRoomOverview(db, now = Date.now()) {
   const snapshot = getMissionControlSnapshot(db);
   const memory = { ...storyMemorySignals(db), ...engineMemorySignals(db, now) };
@@ -143,6 +244,7 @@ export function buildControlRoomOverview(db, now = Date.now()) {
   const founderEconomics = founderEconomicsOverview(db);
   const llm = llmRoutingSnapshot();
   const lineage = lineageHealth(db);
+  const continuity = continuityEvidenceSignals(db);
   const blader = bladerHealthSnapshot(db);
   const ipSeed = ipSeedOverview(db);
   return {
@@ -158,11 +260,12 @@ export function buildControlRoomOverview(db, now = Date.now()) {
     ip_studio: ipStudio,
     campaign_studio: campaignStudio,
     lineage_health: lineage,
+    continuity_health: continuity,
     founder_economics: founderEconomics,
     llm_gateway: llm,
     recent_run_summaries: runSummaries,
-    pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed)
-    pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm)
+    seed_validation_receipts: seedValidationReceipts(db),
+    pipeline_health: pipelineHealth(snapshot, memory, brain, ipGrowth, ipStudio, campaignStudio, founderEconomics, llm, blader, ipSeed, continuity)
   };
 }
 
@@ -193,7 +296,6 @@ export function resolveControlRoomIncident(db, input = {}) {
       `).run(`operator:${resolution}`, now, incidentId).changes || 0);
     }
   });
-  })();
   log(db, { workspace_id: workspaceId, mode: 'control_room', event_type: 'control_room.incident_resolved', payload: { incident_id: incidentId || null, diff_id: diffId || null, resolution, actor: input.actor || null } });
   return { ok: true, incident_id: incidentId || null, diff_id: diffId || null, resolved: diffChanges + incidentChanges, resolution, resolved_at: now };
 }
@@ -220,13 +322,13 @@ function registerOperatorRoutes(router, db, basePath) {
   router.get(`${basePath}/options`, (req, res) => json(res, 200, OPERATOR_PROFILE_OPTIONS));
   router.get(basePath, (req, res) => { try { json(res, 200, getOperatorSummary(db)); } catch (error) { json(res, 500, { error: error.message }); } });
   router.put(basePath, (req, res) => {
-    requireRole('administrator')(req, res, () => {
+    requireGlobalAdministrator(req, res, () => {
       try { const profile = updateOperatorProfile(db, req.body || {}); json(res, 200, { profile, summary: getOperatorSummary(db) }); }
       catch (error) { json(res, 400, { error: error.message }); }
     });
   });
   router.post(`${basePath}/event`, (req, res) => {
-    requireRole('release_manager')(req, res, () => {
+    requireGlobalAdministrator(req, res, () => {
       try { const event = recordOperatorEvent(db, req.body || {}); json(res, 201, { event, summary: getOperatorSummary(db) }); }
       catch (error) { json(res, 400, { error: error.message }); }
     });
@@ -236,7 +338,56 @@ function registerOperatorRoutes(router, db, basePath) {
 }
 
 export default function controlRoomRoutes(router, db) {
-  router.get('/api/control-room/overview', (req, res) => { try { json(res, 200, { ...buildControlRoomOverview(db), viewer: authSnapshot(req) }); } catch (error) { json(res, 500, { error: error.message }); } });
+  // Product-build federation is a single bounded Control Room actuator. The
+  // outer /api middleware authenticates first; this route then requires the
+  // exact FCR scoped service principal instead of treating admin role alone as
+  // authority. Its receipt cannot authorize merge, deploy, or provider writes.
+  router.post('/api/control-room/product-build/execute', (req, res) => {
+    if (!isFounderControlRoomProductController(req.auth)) {
+      return json(res, 403, {
+        error: 'founder_control_room_controller_required',
+        message: 'Product Control Room execution requires the dedicated authenticated Founder Control Room service principal.',
+        request_id: req.request_id,
+      });
+    }
+
+    try {
+      const receipt = executeProductBuildDirective(db, req.body || {});
+      return json(res, 200, {
+        receipt,
+        authority: {
+          product_control_room: 'storyengine-control-room',
+          caller_tenant: req.auth?.tenant_id ?? null,
+          caller_actor: req.auth?.actor_id ?? null,
+          execution_authorized_by_directive: true,
+          merge_authorized: false,
+          deploy_authorized: false,
+          provider_mutation_authorized: false,
+          external_proof_still_required: true,
+        },
+      });
+    } catch (error) {
+      if (error instanceof ProductBuildDirectiveValidationError) {
+        return json(res, 400, {
+          error: 'invalid_product_build_directive',
+          message: error.message,
+          request_id: req.request_id,
+        });
+      }
+      console.error(JSON.stringify({
+        level: 'error',
+        event: 'product_build_execution_failed',
+        request_id: req.request_id,
+        error_name: error instanceof Error ? error.name : 'Error',
+      }));
+      return json(res, 500, {
+        error: 'product_build_execution_failed',
+        message: 'Product build execution failed.',
+        request_id: req.request_id,
+      });
+    }
+  });
+
   // Control Room is a cross-tenant founder/operator surface by design (it
   // aggregates run summaries and health across every workspace), so its
   // reads are gated by role rather than by workspace_id like every other
@@ -270,29 +421,6 @@ export default function controlRoomRoutes(router, db) {
   registerOperatorRoutes(router, db, '/api/control-room/operator');
   registerOperatorRoutes(router, db, '/api/control-room/founder');
   router.get('/api/control-room/stream', (req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-    const send = () => {
-      try { res.write('event: snapshot\n'); res.write(`data: ${JSON.stringify(buildControlRoomOverview(db))}\n\n`); }
-      catch (error) { res.write('event: error\n'); res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`); }
-    };
-    send();
-    const interval = setInterval(send, 30_000);
-    req.on('close', () => clearInterval(interval));
-  });
-  router.post('/api/control-room/resolve-incident', (req, res) => {
-    requireRole('reviewer')(req, res, () => {
-      if (!requireWorkspaceAccess(req, res, req.body?.workspace_id)) return;
-      try { json(res, 200, resolveControlRoomIncident(db, { ...req.body, actor: authSnapshot(req) })); }
-      catch (error) { json(res, /not found/i.test(error.message) ? 404 : 400, { error: error.message }); }
-    });
-  });
-  router.post('/api/control-room/force-gate-pass', (req, res) => {
-    requireRole('release_manager')(req, res, () => {
-      if (!requireWorkspaceAccess(req, res, req.body?.workspace_id)) return;
-      try { json(res, 201, forceControlRoomGatePass(db, { ...req.body, actor: authSnapshot(req) })); }
-      catch (error) { json(res, /not found/i.test(error.message) ? 404 : 400, { error: error.message }); }
-    });
-  });
     requireRole('administrator')(req, res, () => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       const send = () => {

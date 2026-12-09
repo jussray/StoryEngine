@@ -13,7 +13,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "runtime" / "verify_capability_contract.py"
 BASE = json.loads((ROOT / ".control" / "capability.json").read_text(encoding="utf-8"))
+REPOSITORY = "jussray/StoryEngine"
+STALE_REPOSITORY = "jussray/" + "l99-StoryEngine"
 SHA = "a" * 40
+ACTIVE_REPOSITORY_AUTHORITY_FILES = (
+    "CLAUDE.md",
+    "CHATGPT.md",
+    "PERPLEXITY.md",
+    ".cursor/rules",
+    ".agents/skills/l99-operator/SKILL.md",
+    ".security/cookies.json",
+    "runtime/founder_truth_gate.py",
+    "runtime/verify_capability_contract.py",
+)
+
+
+def assert_active_repository_authority() -> None:
+    for relative_path in ACTIVE_REPOSITORY_AUTHORITY_FILES:
+        content = (ROOT / relative_path).read_text(encoding="utf-8")
+        if STALE_REPOSITORY in content:
+            raise AssertionError(f"{relative_path}: stale repository locator remains active")
+        if REPOSITORY not in content:
+            raise AssertionError(f"{relative_path}: canonical repository locator is missing")
+
+    cookie_contract = json.loads((ROOT / ".security" / "cookies.json").read_text(encoding="utf-8"))
+    if cookie_contract.get("repository") != REPOSITORY:
+        raise AssertionError(".security/cookies.json: repository field is not canonical")
 
 
 def run_case(data: dict, *, should_pass: bool, name: str) -> None:
@@ -23,7 +48,7 @@ def run_case(data: dict, *, should_pass: bool, name: str) -> None:
         env = {
             **os.environ,
             "CAPABILITY_CONTRACT": str(path),
-            "GITHUB_REPOSITORY": "jussray/l99-StoryEngine",
+            "GITHUB_REPOSITORY": REPOSITORY,
             "GITHUB_SHA": SHA,
         }
         result = subprocess.run(
@@ -45,7 +70,7 @@ def proof() -> dict:
         "id": "exact-head-test",
         "kind": "workflow",
         "status": "verified",
-        "source": "https://github.com/jussray/l99-StoryEngine/actions/runs/123456",
+        "source": f"https://github.com/{REPOSITORY}/actions/runs/123456",
         "commit_sha": SHA,
         "scope": ["TEST"],
         "verified_at": "2026-07-25T20:00:00Z",
@@ -53,6 +78,7 @@ def proof() -> dict:
 
 
 def main() -> None:
+    assert_active_repository_authority()
     run_case(copy.deepcopy(BASE), should_pass=True, name="conservative baseline")
 
     partial_without_proof = copy.deepcopy(BASE)
@@ -60,7 +86,7 @@ def main() -> None:
     run_case(partial_without_proof, should_pass=False, name="partial without proof")
 
     fake_mutable_source = copy.deepcopy(BASE)
-    fake_mutable_source["proof"] = [{**proof(), "source": "https://github.com/jussray/l99-StoryEngine/tree/main"}]
+    fake_mutable_source["proof"] = [{**proof(), "source": f"https://github.com/{REPOSITORY}/tree/main"}]
     fake_mutable_source["capabilities"][1].update(status="verified", evidence_ids=["exact-head-test"])
     run_case(fake_mutable_source, should_pass=False, name="mutable source")
 
@@ -91,7 +117,7 @@ def main() -> None:
     invalid_rollback_scope["rollback"]["scope"] = "everything"
     run_case(invalid_rollback_scope, should_pass=False, name="invalid rollback scope")
 
-    print("capability contract adversarial tests passed: 8 rejection cases + conservative baseline")
+    print("capability contract adversarial tests passed: active repository authority + cookie manifest identity + 8 rejection cases + conservative baseline")
 
 
 if __name__ == "__main__":

@@ -1,11 +1,26 @@
 name: Guardrails Playwright
 
 on:
+  push:
+    branches: [main, 'security/**']
+    paths:
+      - 'story-engine/**'
+      - 'docs/VISION.md'
+      - 'docs/GUARDRAILS.md'
+      - '.mcp.json'
+      - '.mcp.example.json'
+      - '.vscode/mcp.json'
+      - 'scripts/verify_mcp_config.py'
+      - '.github/workflows/guardrails-playwright.yml'
   pull_request:
     paths:
       - 'story-engine/**'
       - 'docs/VISION.md'
       - 'docs/GUARDRAILS.md'
+      - '.mcp.json'
+      - '.mcp.example.json'
+      - '.vscode/mcp.json'
+      - 'scripts/verify_mcp_config.py'
       - '.github/workflows/guardrails-playwright.yml'
   workflow_dispatch:
 
@@ -14,22 +29,42 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   verify-guardrails:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: story-engine
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout exact head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EXPECTED_HEAD_SHA }}
+      - name: Verify immutable head
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          printf 'expected=%s\nactual=%s\n' "$EXPECTED_HEAD_SHA" "$actual"
+          test "$actual" = "$EXPECTED_HEAD_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: 'npm'
           cache-dependency-path: story-engine/package-lock.json
+      - name: Verify project-scoped Supabase MCP boundary
+        working-directory: .
+        run: python scripts/verify_mcp_config.py
+      - name: Run exact-head founder truth gate
+        working-directory: .
+        run: python runtime/founder_truth_gate.py
       - run: npm ci
+      - name: Ensure deterministic MP4 renderer is available
+        run: bash ../scripts/ensure-ffmpeg.sh
       - name: Run Node tests with retained evidence
         shell: bash
         run: |
@@ -37,14 +72,31 @@ jobs:
           npm test 2>&1 | tee node-test-output.log
       - run: npx playwright install --with-deps chromium
       - run: npm run test:guardrails
+      - name: Verify FCR product-build federation contract
+        run: npx playwright test e2e/product-build-control.spec.js
+      - name: Verify real creator persistence path
+        run: npx playwright test e2e/creator_persistence.spec.js
+      - name: Verify autonomous book end to end
+        run: npx playwright test --config=playwright.book.config.js
+      - name: Verify business metrics evidence path
+        run: npx playwright test e2e/business_metrics.spec.js
+      - name: Verify local domain authority
+        run: npm run test:domain
       - name: Verify Story Video Engine in Control Room
         run: npx playwright test e2e/video_engine.spec.js
+      - name: Verify Movie Mode motion contract
+        run: npx playwright test e2e/movie_motion.spec.js
+      - name: Verify V2 Story Universe runtime persistence
+        run: npx playwright test e2e/story_universe.spec.js
+      - name: Verify V2.1 source understand and canonize contract
+        run: npx playwright test e2e/source_canonize.spec.js
       - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: l99-test-evidence
           path: |
+            artifacts/founder-truth/
             story-engine/node-test-output.log
             story-engine/playwright-report/
             story-engine/test-results/
