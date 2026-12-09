@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <!-- LOCAL_ACCOUNT_PREVIEW -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>StoryEngine — Your next world starts here</title>
@@ -202,7 +203,15 @@
         <button class="login-submit" id="loginBtn" type="submit">Sign in <span aria-hidden="true">→</span></button>
         <p class="login-message" id="loginMessage" role="alert" aria-live="polite"></p>
       </form>
-      <p class="login-footnote">Account access currently uses your authorized StoryEngine access key. Public email and social sign-in are not connected.</p>
+      <form id="emailLoginForm" class="hidden" method="post" action="/api/auth/public-account/login">
+        <label for="loginEmail">Email address</label>
+        <div class="login-input-wrap"><input id="loginEmail" name="email" type="email" autocomplete="username" maxlength="254" required /></div>
+        <label for="loginPassword">Password</label>
+        <div class="login-input-wrap"><input id="loginPassword" name="password" type="password" autocomplete="current-password" required /></div>
+        <button class="login-submit" id="emailLoginBtn" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        <p class="login-message" id="emailLoginMessage" role="alert" aria-live="polite"></p>
+      </form>
+      <p class="login-footnote" id="accessKeyNote">Account access currently uses your authorized StoryEngine access key. Public email and social sign-in are not connected.</p>
       <button type="button" class="login-back" id="backToPortal">← Back to the storybook</button>
     </div>
   </section>
@@ -441,6 +450,18 @@
     const loginKey = document.getElementById('loginAccessKey');
     const loginBtn = document.getElementById('loginBtn');
     const loginMessage = document.getElementById('loginMessage');
+    const emailForm = document.getElementById('emailLoginForm');
+    const emailInput = document.getElementById('loginEmail');
+    const passwordInput = document.getElementById('loginPassword');
+    const emailBtn = document.getElementById('emailLoginBtn');
+    const emailMessage = document.getElementById('emailLoginMessage');
+    const accountPreview = Boolean(document.querySelector('meta[name="storyengine-local-account-preview"]'));
+    if (accountPreview) {
+      loginForm.classList.add('hidden');
+      document.getElementById('accessKeyNote').classList.add('hidden');
+      emailForm.classList.remove('hidden');
+    }
+
 
     const intentControls = document.getElementById('intentControls');
     const intentButtons = document.getElementById('intentButtons');
@@ -484,6 +505,8 @@
       guestLogin.classList.add('hidden');
       creatorShell.classList.add('hidden');
       loginMessage.textContent = '';
+      emailMessage.textContent = '';
+      passwordInput.value = '';
     }
 
     function showLogin() {
@@ -491,7 +514,7 @@
       guestPortal.classList.add('hidden');
       guestLogin.classList.remove('hidden');
       creatorShell.classList.add('hidden');
-      loginKey.focus({ preventScroll: true });
+      (accountPreview ? emailInput : loginKey).focus({ preventScroll: true });
     }
 
     const creatorRoles = new Set(['creator', 'editor', 'reviewer', 'release_manager', 'administrator']);
@@ -535,6 +558,29 @@
         loginKey.focus();
       } finally {
         loginBtn.disabled = false;
+      }
+    });
+
+    emailForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!accountPreview || emailBtn.disabled || !emailForm.reportValidity()) return;
+      const email = emailInput.value;
+      const password = passwordInput.value;
+      passwordInput.value = '';
+      emailBtn.disabled = true;
+      const backButton = document.getElementById('backToPortal');
+      backButton.disabled = true;
+      emailMessage.textContent = 'Checking your account…';
+      try {
+        const session = await window.L99Auth.signInWithEmail(email, password);
+        showCreator(session);
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      } catch (error) {
+        emailMessage.textContent = error instanceof TypeError ? 'Email sign-in is unavailable. Try again later.' : error.message;
+        passwordInput.focus();
+      } finally {
+        emailBtn.disabled = false;
+        backButton.disabled = false;
       }
     });
 
