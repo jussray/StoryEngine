@@ -293,6 +293,7 @@ $('importMakeVideoFile').addEventListener('change', async event => {
   if (file.size > 150000) { status.textContent = 'Import rejected: file must be 150 KB or smaller.'; status.className = 'error'; return; }
   try {
     const imported = window.MakeVideoStoryboardImport.importStoryboard(JSON.parse(await file.text()));
+    if (!options) await loadOptions();
     if (!options?.modes?.live_action) throw new Error('Production mode options are unavailable. Reload when connected.');
     $('mode').value = 'live_action';
     $('mode').dispatchEvent(new Event('change', { bubbles: true }));
