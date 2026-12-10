@@ -1,7 +1,7 @@
 // routes/artifacts.js
 
 import { json } from '../lib/miniRouter.js';
-import { getArtifact, listArtifacts, validateArtifactWithPlaywright } from '../lib/artifactValidation.js';
+import { getArtifact, listArtifacts, listArtifactSummaries, validateArtifactWithPlaywright } from '../lib/artifactValidation.js';
 import { requireWorkspaceAccess } from '../lib/securityContext.js';
 
 function validationBaseUrl() {
@@ -53,7 +53,9 @@ export default function artifactRoutes(router, db) {
   router.get('/api/workspaces/:workspace_id/artifacts', (req, res) => {
     try {
       if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
-      json(res, 200, listArtifacts(db, req.params.workspace_id, Number(req.query.limit || 50)));
+      const limit = Number(req.query.limit || 50);
+      const list = req.query.view === 'summary' ? listArtifactSummaries : listArtifacts;
+      json(res, 200, list(db, req.params.workspace_id, limit));
     } catch (error) {
       json(res, 500, { error: error.message });
     }
