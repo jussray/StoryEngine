@@ -165,28 +165,16 @@
       .view { gap: 18px; }
     }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-      .medium-strip {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(0, 1fr));
-      gap: 8px;
-      list-style: none;
-      margin: 26px 0 0;
-      padding: 0;
-    }
-    .medium-strip li {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-      padding: 12px 6px;
-      border: 1px solid rgba(142,154,204,.2);
-      border-radius: 14px;
-      background: rgba(9,12,30,.66);
-      color: #e8ebf5;
-      font-size: 12px;
-    }
-    .medium-strip .icon { font-size: 20px; }
-    @media (max-width: 720px) { .medium-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  
+    /* Historic polaroids: in-flow, inside the authenticated creator card. */
+    #frontView .collage { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; width: 100%; margin: 0 0 18px; min-width: 0; }
+    #frontView .polaroid { min-width: 0; margin: 0; padding: 4px; border-radius: 4px; background: #f5efe2; color: #3a2d4a; text-align: center; }
+    #frontView .polaroid img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 2px; }
+    #frontView .polaroid span { display: block; font-size: 10px; line-height: 1.25; overflow-wrap: anywhere; padding-top: 4px; }
+    @media (max-width: 420px) { #frontView .collage { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    /* Format directory stays inside the creator shell. */
+    #frontView .medium-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; list-style: none; padding: 0; margin: 16px 0 0; min-width: 0; }
+    #frontView .medium-strip li { padding: 8px 4px; border: 1px solid var(--line); border-radius: 10px; text-align: center; font-size: 12px; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
@@ -258,6 +246,28 @@
       </aside>
 
       <div class="story-glass creator-glass">
+        <div class="collage" aria-hidden="true">
+        <figure class="polaroid">
+          <img src="/assets/story/panel-headphones.jpg" alt="" width="236" height="281" loading="lazy" />
+          <span>Anime</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-moonlit-castle.jpg" alt="" width="236" height="336" loading="lazy" />
+          <span>Cinematic</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-landscape-castle.jpg" alt="" width="271" height="336" loading="lazy" />
+          <span>Fantasy</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-lanterns-cat.jpg" alt="" width="221" height="416" loading="lazy" />
+          <span>Cartoon</span>
+        </figure>
+        <figure class="polaroid">
+          <img src="/assets/story/panel-dragon.jpg" alt="" width="246" height="281" loading="lazy" />
+          <span>Comic</span>
+        </figure>
+      </div>
         <div class="front-copy">
           <p class="eyebrow">✦ Create your next world</p>
           <h1 id="frontTitle">What do you want to create?</h1>
@@ -281,16 +291,16 @@
           <button class="primary" id="startBtn" type="button" disabled>Begin creating <span aria-hidden="true">→</span></button>
         </div>
         <p class="status" id="frontStatus" aria-live="polite"></p>
-        <p class="creator-footnote">Your imagination is the starting point. ✧</p>
         <ul class="medium-strip" aria-label="Formats you can make">
-          <li><span class="icon" aria-hidden="true">📖</span>Book</li>
-          <li><span class="icon" aria-hidden="true">🎬</span>Movie</li>
-          <li><span class="icon" aria-hidden="true">📺</span>Series</li>
-          <li><span class="icon" aria-hidden="true">🎵</span>Song</li>
-          <li><span class="icon" aria-hidden="true">🎮</span>Game</li>
-          <li><span class="icon" aria-hidden="true">🖼️</span>Comic</li>
-          <li><span class="icon" aria-hidden="true">🎙️</span>Podcast</li>
+          <li>Book</li>
+          <li>Movie</li>
+          <li>Series</li>
+          <li>Song</li>
+          <li>Game</li>
+          <li>Comic</li>
+          <li>Podcast</li>
         </ul>
+        <p class="creator-footnote">Your imagination is the starting point. ✧</p>
       </div>
 
     </section>
