@@ -496,7 +496,7 @@
     const passwordInput = document.getElementById('loginPassword');
     const emailBtn = document.getElementById('emailLoginBtn');
     const emailMessage = document.getElementById('emailLoginMessage');
-    const accountPreview = Boolean(document.querySelector('meta[name="storyengine-local-account-preview"]'));
+    const accountPreview = Boolean(document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-enabled"]'));
     if (accountPreview) {
       loginForm.classList.add('hidden');
       document.getElementById('accessKeyNote').classList.add('hidden');
