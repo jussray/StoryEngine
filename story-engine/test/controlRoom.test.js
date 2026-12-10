@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { ensureArtifactSchema, listArtifactSummaries } from '../lib/artifactValidation.js';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
@@ -203,4 +204,27 @@ test('seed receipt projection preserves historical blocked and skipped phases wi
   } finally {
     db.close();
   }
+});
+
+
+test('artifact summary catalog is workspace scoped, bounded, and never promotes stored status without route evidence', () => {
+  const db = createDb();
+  try {
+    const a = seedWorkspace(db);
+    db.prepare("INSERT INTO stories (workspace_id,title,schema_version,created_at,updated_at) VALUES ('other','Other','1.0.0',1,1)").run();
+    ensureArtifactSchema(db);
+    const insert = db.prepare("INSERT INTO story_artifacts (artifact_id,workspace_id,run_id,kind,title,status,content_hash,html,metadata_json,validation_json,created_at,updated_at) VALUES (?,?,?,'html_preview',?,?,?,?,?,?,?,?)");
+    insert.run('old',a,'run-one','Old','validated','a'.repeat(64),'<p>private manuscript</p>','{}','{"passed":true}',1,1);
+    insert.run('new',a,'run-two','New','validated','b'.repeat(64),'<p>private manuscript</p>','{"private":"secret"}','{"passed":true,"real_route_proof":true}',2,2);
+    insert.run('other-asset','other','run-other','Other','generated','c'.repeat(64),'<p>other</p>','{}','{}',3,3);
+    const rows = listArtifactSummaries(db,a);
+    assert.deepEqual(rows.map(x=>x.artifact_id),['new','old']);
+    assert.equal(rows[0].validation_status,'route_validated');
+    assert.equal(rows[1].validation_status,'unknown');
+    assert.equal(rows[0].run_id,'run-two');
+    assert.equal(rows[0].content_hash,'b'.repeat(64));
+    assert.equal(listArtifactSummaries(db,a,1).length,1);
+    assert.equal(JSON.stringify(rows).includes('private manuscript'),false);
+    assert.equal(JSON.stringify(rows).includes('secret'),false);
+  } finally { db.close(); }
 });
