@@ -33,20 +33,23 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
 
   const bodyEnd = html.lastIndexOf('</body>');
   if (bodyEnd < 0) return html;
-  // Discover HTML tags case-insensitively; only the byte-exact pinned provider
-  // snippets below may be removed. This comparator never serves sanitized HTML.
-  const scripts = [...html.slice(0, bodyEnd).matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)];
+  // Match only the literal boundaries of the two recorded provider artifacts.
+  // Noncanonical HTML is evidence of a difference, not something to sanitize.
+  const scriptEnd = '</script>';
   let cursor = bodyEnd;
   const seen = new Set();
-  for (let i = scripts.length - 1; i >= 0; i--) {
-    const match = scripts[i];
-    const gap = html.slice(match.index + match[0].length, cursor);
-    if (gap !== '' && !(seen.size === 0 && gap === '\n')) break;
-    const kind = knownTailScript(match[0]);
+  while (cursor > 0) {
+    const end = seen.size === 0 && html[cursor - 1] === '\n' ? cursor - 1 : cursor;
+    const closeAt = end - scriptEnd.length;
+    if (closeAt < 0 || !html.endsWith(scriptEnd, end)) break;
+    const start = Math.max(html.lastIndexOf('<script>', closeAt),
+      html.lastIndexOf('<script ', closeAt));
+    if (start < 0) break;
+    const kind = knownTailScript(html.slice(start, end));
     if (!kind) break;
     if (seen.has(kind)) return html;
     seen.add(kind);
-    cursor = match.index;
+    cursor = start;
   }
   if (seen.size) return html.slice(0, cursor) + html.slice(bodyEnd);
   return html;

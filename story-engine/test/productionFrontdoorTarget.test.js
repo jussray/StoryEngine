@@ -42,8 +42,8 @@ test('homepage parity preserves app edits and unrecognized trailing scripts', ()
   assert.equal(normalize(injected), home.replace('</body>', fakeEdgeScript + '</body>'));
 });
 
-test('homepage parity does not discard unrecognized mixed-case script tags', () => {
-  for (const script of ['<SCRIPT>/* app code */</SCRIPT>', '<script>/* app code */</ScRiPt>']) {
+test('homepage parity does not discard unrecognized script spellings or boundary whitespace', () => {
+  for (const script of ['<SCRIPT>/* app code */</SCRIPT>', '<script>/* app code */</ScRiPt>', '<script>/* app code */</script >', '<script>/* app code */</script\n>']) {
     const sameApp = home.replace('</body>', script + '</body>');
     assert.equal(normalize(patched.replace('</body>', script + '</body>')), sameApp);
     assert.notEqual(normalize(sameApp), home);
