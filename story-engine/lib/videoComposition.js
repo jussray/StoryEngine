@@ -2,7 +2,7 @@
 // Ordered, verified long-form assembly across deterministic exports and real LEEVIZE footage.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -319,7 +319,7 @@ export async function composeStoryVideoSources(db, input = {}) {
     if (rendered.code !== 0 || !existsSync(tempOutput)) throw compositionError('COMPOSITION_FFMPEG_FAILED', 'Video composition failed during ffmpeg assembly.', [{ reason: 'ffmpeg_nonzero_exit', exit_code: rendered.code }]);
 
     const mediaProbe = verifyComposedMedia(tempOutput, expectedDuration, signature, sources.length);
-    renameSync(tempOutput, finalPath);
+    try { renameSync(tempOutput, finalPath); } catch (error) { if (error.code !== 'EXDEV') throw error; copyFileSync(tempOutput, finalPath); }
     const contentHash = await hashFile(finalPath);
     const byteSize = statSync(finalPath).size;
     const releaseReady = sources.every(source => source.release_ready === true);
