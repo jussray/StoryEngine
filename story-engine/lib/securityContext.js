@@ -2,6 +2,7 @@
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { json } from './miniRouter.js';
+import { publicAccountProductionEnabled } from './publicAccountIdentity.js';
 
 const ROLE_ORDER = Object.freeze({ viewer: 10, creator: 20, editor: 30, reviewer: 40, release_manager: 50, administrator: 60 });
 const PRINCIPAL_TYPES = new Set(['human', 'agent', 'service', 'system', 'unknown']);
@@ -182,6 +183,7 @@ export function publicAccountLocalPreviewEnabled() {
 
 function scopedCredentialStillAuthorizes(session) {
   if (session.credential_type === 'public_account_local_preview') return publicAccountLocalPreviewEnabled();
+  if (session.credential_type === 'public_account') return publicAccountProductionEnabled();
   if (session.credential_type !== 'scoped_api_key') return true;
   if (!session.credential_fingerprint) return false;
 
@@ -248,7 +250,12 @@ export function issueSession(identity) {
   const isLocalPreview = identity.type === 'public_account_local_preview';
   if (isLocalPreview && !publicAccountLocalPreviewEnabled()) throw new Error('Local account preview is disabled.');
   const token = randomBytes(32).toString('base64url');
-  const ttlMs = isLocalPreview ? Math.min(sessionTtlMs(), 15 * 60_000) : sessionTtlMs();
+  if (identity.type === 'public_account' && !publicAccountProductionEnabled()) {
+    throw new Error('Production public account login is disabled.');
+  }
+  // Public account sessions are bounded independently of legacy operator sessions.
+  const ttlMs = (isLocalPreview || identity.type === 'public_account')
+    ? Math.min(sessionTtlMs(), 15 * 60_000) : sessionTtlMs();
   const now = Date.now();
   const record = {
     session_id: `session_${randomUUID()}`,
