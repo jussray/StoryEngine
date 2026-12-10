@@ -313,3 +313,32 @@ test('cached seed without consistent observed phase receipts cannot unlock any c
     } finally { db.close(); }
   }
 });
+
+
+test('editing a validated manuscript or preset invalidates new conversions without changing existing lineage', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const initial = buildStoryBlueprint(db, workspaceId);
+    const existing = convertBlueprint(db, workspaceId, 'youtube_short');
+    const oldGenome = existing.conversion.source_genome;
+    const chapter = Chapter.list(db, workspaceId)[0];
+    const count = db.prepare('SELECT COUNT(*) AS count FROM stories').get().count;
+    Chapter.update(db, chapter.id, { content: '   ' });
+    assert.equal(getBlueprintContinuationOptions(db, workspaceId).seed_gate.status, 'requires_revalidation');
+    assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories').get().count, count);
+    assert.deepEqual(listBlueprintConversions(db, initial.blueprint_id)[0].conversion.source_genome, oldGenome);
+    assert.equal(buildStoryBlueprint(db, workspaceId).validation.passed, false);
+    Chapter.update(db, chapter.id, { content: 'Cloud saw a dry garden. Cloud helped the flowers.' });
+    assert.equal(buildStoryBlueprint(db, workspaceId).validation.passed, true);
+    upsertCreativeProfile(db, workspaceId, {
+      story_vision: 'A shy cloud learns rain helps flowers grow.', story_kind: 'educational',
+      emotional_effect: 'wonder', medium: 'picture_book', audience: 'eli10', goal: 'entertain_and_teach'
+    });
+    assert.equal(getBlueprintContinuationOptions(db, workspaceId).seed_gate.status, 'requires_revalidation');
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+    assert.equal(listBlueprintConversions(db, initial.blueprint_id).length, 1);
+  } finally { db.close(); }
+});
