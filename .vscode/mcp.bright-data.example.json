@@ -1,0 +1,24 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "brightdata_api_token",
+      "description": "Bright Data API Token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "bright-data": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@brightdata/mcp@4.8.0"
+      ],
+      "env": {
+        "API_TOKEN": "${input:brightdata_api_token}",
+        "GROUPS": "code"
+      }
+    }
+  }
+}
