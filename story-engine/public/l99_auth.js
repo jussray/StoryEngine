@@ -61,7 +61,7 @@
   }
 
   async function signInWithEmail(email, password) {
-    if (!document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-enabled"]')) {
+    if (!document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-login"]')) {
       throw new Error('Email sign-in is not available here.');
     }
     const response = await originalFetch('/api/auth/public-account/login', {

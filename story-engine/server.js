@@ -19,8 +19,7 @@ import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
 import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
-import authSessionRoutes, { isPublicAccountLogin, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
-import { publicAccountProductionEnabled } from './lib/publicAccountIdentity.js';
+import authSessionRoutes, { isPublicAccountLogin, isPublicAccountFrontdoorRequest, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -184,7 +183,7 @@ function setPublicSecurityHeaders(res, contentType) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
 }
 
-function serveStatic(filePath, ext, res, { accountPreview = false, accountProduction = false } = {}) {
+function serveStatic(filePath, ext, res, { accountPreview = false, accountPublic = false } = {}) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -197,12 +196,9 @@ function serveStatic(filePath, ext, res, { accountPreview = false, accountProduc
       ? html
       : html.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
     res.writeHead(200, { 'Content-Type': MIME[ext] });
-    const marked = accountPreview
-      ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-local-account-preview">')
-      : accountProduction
-        ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-public-account-enabled">')
-        : injected;
-    res.end(marked);
+    res.end(accountPublic
+      ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-public-account-login">')
+      : accountPreview ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-local-account-preview">') : injected);
     return;
   }
   res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
@@ -269,7 +265,7 @@ const server = createServer((req, res) => {
     enforcePageAccess(urlPath, req, res, () => {
       if (existsSync(filePath)) serveStatic(filePath, ext, res, {
         accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req),
-        accountProduction: urlPath === '/front_door.html' && publicAccountProductionEnabled()
+        accountPublic: urlPath === '/front_door.html' && isPublicAccountFrontdoorRequest(req)
       });
       else {
         res.writeHead(404);
@@ -281,7 +277,7 @@ const server = createServer((req, res) => {
 
   if (existsSync(filePath)) serveStatic(filePath, ext, res, {
         accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req),
-        accountProduction: urlPath === '/front_door.html' && publicAccountProductionEnabled()
+        accountPublic: urlPath === '/front_door.html' && isPublicAccountFrontdoorRequest(req)
       });
   else {
     res.writeHead(404);

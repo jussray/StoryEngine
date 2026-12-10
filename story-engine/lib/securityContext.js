@@ -2,7 +2,6 @@
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { json } from './miniRouter.js';
-import { publicAccountProductionEnabled } from './publicAccountIdentity.js';
 
 const ROLE_ORDER = Object.freeze({ viewer: 10, creator: 20, editor: 30, reviewer: 40, release_manager: 50, administrator: 60 });
 const PRINCIPAL_TYPES = new Set(['human', 'agent', 'service', 'system', 'unknown']);
@@ -135,6 +134,12 @@ export function requestSessionToken(req) {
   return parseCookies(req.headers?.cookie || '')[SESSION_COOKIE_NAME] || '';
 }
 
+// The security module is the single owner of bootstrap credential headers.
+// Public account routes must not inspect or exchange them themselves.
+export function carriesExplicitCredentialHeaders(req) {
+  return ['authorization', 'x-api-key'].some(name => Object.hasOwn(req.headers || {}, name));
+}
+
 function legacyIdentity(key) {
   const configured = String(process.env.API_KEY || '').trim();
   const allowLegacy = process.env.NODE_ENV !== 'production' || process.env.ALLOW_LEGACY_API_KEY === 'true';
@@ -181,9 +186,16 @@ export function publicAccountLocalPreviewEnabled() {
     && process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW === 'true';
 }
 
+// Opt-in is distinct from the local-only credential preview. Environment
+// configuration alone never establishes provider/project authorization.
+export function publicAccountLoginEnabled() {
+  return process.env.NODE_ENV === 'production'
+    && process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN === 'enabled';
+}
+
 function scopedCredentialStillAuthorizes(session) {
   if (session.credential_type === 'public_account_local_preview') return publicAccountLocalPreviewEnabled();
-  if (session.credential_type === 'public_account') return publicAccountProductionEnabled();
+  if (session.credential_type === 'public_account') return publicAccountLoginEnabled();
   if (session.credential_type !== 'scoped_api_key') return true;
   if (!session.credential_fingerprint) return false;
 
@@ -248,14 +260,11 @@ export function issueSession(identity) {
     throw new Error('Production session persistence is not configured.');
   }
   const isLocalPreview = identity.type === 'public_account_local_preview';
+  const isPublicAccount = identity.type === 'public_account';
   if (isLocalPreview && !publicAccountLocalPreviewEnabled()) throw new Error('Local account preview is disabled.');
+  if (isPublicAccount && !publicAccountLoginEnabled()) throw new Error('Public account login is disabled.');
   const token = randomBytes(32).toString('base64url');
-  if (identity.type === 'public_account' && !publicAccountProductionEnabled()) {
-    throw new Error('Production public account login is disabled.');
-  }
-  // Public account sessions are bounded independently of legacy operator sessions.
-  const ttlMs = (isLocalPreview || identity.type === 'public_account')
-    ? Math.min(sessionTtlMs(), 15 * 60_000) : sessionTtlMs();
+  const ttlMs = isLocalPreview || isPublicAccount ? Math.min(sessionTtlMs(), 15 * 60_000) : sessionTtlMs();
   const now = Date.now();
   const record = {
     session_id: `session_${randomUUID()}`,

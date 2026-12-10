@@ -1,16 +1,32 @@
-import { authenticatePublicAccountPassword, publicAccountProductionEnabled, resolvePublicAuthTarget } from '../lib/publicAccountIdentity.js';
+import { authenticatePublicAccountPassword, resolvePublicAuthTarget } from '../lib/publicAccountIdentity.js';
 import { json } from '../lib/miniRouter.js';
 import {
   authSnapshot,
+  carriesExplicitCredentialHeaders,
   clearSessionCookie,
   issueSession,
   publicAccountLocalPreviewEnabled,
+  publicAccountLoginEnabled,
   requestSessionToken,
   revokeSession,
   sessionCookie
 } from '../lib/securityContext.js';
 
 const LOCAL_LOGIN = '/api/auth/public-account/login';
+const PRODUCTION_ORIGIN = 'https://storyengine.jussco.company';
+const PUBLIC_HOSTS = new Set(['storyengine.jussco.company','story-engine-production-1e6b.up.railway.app']);
+
+// The provider identity adapter is separately pinned to the canonical
+// Supabase project. This gate never trusts caller-supplied tenant/role claims.
+export function isPublicAccountFrontdoorRequest(req) {
+  const host = String(req.headers?.host || '').toLowerCase();
+  return publicAccountLoginEnabled() && Boolean(resolvePublicAuthTarget()) && PUBLIC_HOSTS.has(host);
+}
+
+export function isPublicAccountLogin(req, pathname) {
+  return req.method === 'POST' && pathname === LOCAL_LOGIN &&
+    (publicAccountLocalPreviewEnabled() || publicAccountLoginEnabled());
+}
 
 export function isLoopbackAccountPreviewRequest(req) {
   return publicAccountLocalPreviewEnabled()
@@ -26,12 +42,6 @@ export function isLocalAccountLogin(req, pathname) {
   return publicAccountLocalPreviewEnabled() && req.method === 'POST' && pathname === LOCAL_LOGIN;
 }
 
-// All other API requests still run through the existing authentication middleware.
-export function isPublicAccountLogin(req, pathname) {
-  return req.method === 'POST' && pathname === LOCAL_LOGIN
-    && (publicAccountLocalPreviewEnabled() || publicAccountProductionEnabled());
-}
-
 export default function authSessionRoutes(router, { authenticate = authenticatePublicAccountPassword } = {}) {
   let windowStart = 0;
   let attempts = 0;
@@ -39,21 +49,18 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
   router.post(LOCAL_LOGIN, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const localPreview = publicAccountLocalPreviewEnabled();
-    const productionLogin = publicAccountProductionEnabled();
+    const productionLogin = publicAccountLoginEnabled();
     if (!localPreview && !productionLogin) return json(res, 404, {error:'not_found'});
-
     const host = req.headers?.host || '';
     const origin = req.headers?.origin || '';
-    const contentTypeValid = /^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] || '');
-    const fetchSite = req.headers?.['sec-fetch-site'];
-    if (localPreview) {
-      if (!isLoopbackAccountPreviewRequest(req) || origin !== 'http://' + host || !contentTypeValid) {
-        return json(res, 403, {error:'local_account_preview_only'});
-      }
-    } else if (origin !== 'https://storyengine.jussco.company' ||
-               (fetchSite && fetchSite !== 'same-origin') || !contentTypeValid) {
-      // Do not trust client-supplied forwarded Host/Proto headers as auth authority.
-      return json(res, 403, {error:'public_account_origin_forbidden'});
+    const jsonContentType = /^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] || '');
+    const localAllowed = localPreview && isLoopbackAccountPreviewRequest(req) && origin === 'http://' + host;
+    const productionAllowed = productionLogin && !localPreview &&
+      isPublicAccountFrontdoorRequest(req) && origin === PRODUCTION_ORIGIN &&
+      req.headers?.['sec-fetch-site'] === 'same-origin' &&
+      !carriesExplicitCredentialHeaders(req);
+    if (!jsonContentType || (!localAllowed && !productionAllowed)) {
+      return json(res, 403, {error: localPreview ? 'local_account_preview_only' : 'public_account_origin_forbidden'});
     }
     if (!resolvePublicAuthTarget()) return json(res, 503, {error:'public_account_auth_not_configured'});
     const now = Date.now();
@@ -62,7 +69,7 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
     try {
       const identity = await authenticate(req.body?.email, req.body?.password);
       if (!identity) return json(res, 401, {error:'invalid_sign_in'});
-      const session = issueSession({...identity, type:localPreview ? 'public_account_local_preview' : 'public_account'});
+      const session = issueSession({...identity, type: localPreview ? 'public_account_local_preview' : 'public_account'});
       res.setHeader('Set-Cookie', sessionCookie(session.token, session.max_age_seconds));
       return json(res, 201, {authenticated:true});
     } catch {
