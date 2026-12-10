@@ -582,7 +582,7 @@ jobs:
           PLAYWRIGHT_SCOPED_API_KEY: ${{ secrets.STORYENGINE_PRODUCTION_SCOPED_API_KEY }}
           EXPECTED_RUNTIME_SHA: ${{ needs.authorize-signal.outputs.release_sha }}
           
-        run: npx playwright test e2e/video_engine.spec.js --config=playwright.production.config.js
+        run: npx playwright test e2e/video_engine.spec.js --config=playwright.production.e2e.config.js
 
       - name: Reverify exact runtime identity after browser mutation path
         run: |
