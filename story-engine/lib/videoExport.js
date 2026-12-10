@@ -3,6 +3,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -396,7 +397,7 @@ export async function renderStoryVideoExport(db, jobId, input = {}) {
       throw new Error(`ffmpeg export failed: ${text(rendered.stderr, 'unknown ffmpeg error')}`);
     }
     const mediaProbe = probeRenderedMedia(tempOutput, options);
-    renameSync(tempOutput, finalPath);
+    try { renameSync(tempOutput, finalPath); } catch (error) { if (error.code !== 'EXDEV') throw error; copyFileSync(tempOutput, finalPath); }
     const bytes = readFileSync(finalPath);
     const receipt = {
       schema_version: EXPORT_SCHEMA_VERSION,
