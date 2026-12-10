@@ -33,7 +33,9 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
 
   const bodyEnd = html.lastIndexOf('</body>');
   if (bodyEnd < 0) return html;
-  const scripts = [...html.slice(0, bodyEnd).matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)];
+  // Discover HTML tags case-insensitively; only the byte-exact pinned provider
+  // snippets below may be removed. This comparator never serves sanitized HTML.
+  const scripts = [...html.slice(0, bodyEnd).matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)];
   let cursor = bodyEnd;
   const seen = new Set();
   for (let i = scripts.length - 1; i >= 0; i--) {
