@@ -19,6 +19,6 @@ export default defineConfig({
   timeout: 300_000,
   expect: { timeout: 60_000 },
   use: { ...shared.use, baseURL },
-  reporter: [['list'], ['html', { outputFolder: 'playwright-report/production-e2e', open: 'never' }], ...(process.env.CI ? ['github'] : [])],
+  reporter: [['list'], ['html', { outputFolder: 'playwright-report/production-e2e', open: 'never' }], ...(process.env.CI ? [['github']] : [])],
   outputDir: 'test-results/production-e2e'
 });
