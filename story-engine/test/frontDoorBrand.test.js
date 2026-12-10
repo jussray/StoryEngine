@@ -50,3 +50,15 @@ test('historical artwork is confined to the authenticated creator card', () => {
   assert.ok(start >= 0 && collage > start && collage < end);
   assert.equal((html.slice(collage, end).match(/class="polaroid"/g) || []).length, 5);
 });
+
+
+test('format directory is inside the authenticated creator view and matches available choices', () => {
+  const shell = html.indexOf('<main id="creatorShell" class="app hidden">');
+  const start = html.indexOf('<ul class="medium-strip"');
+  const end = html.indexOf('</ul>', start);
+  assert.ok(shell >= 0 && start > shell && end > start && end < html.indexOf('id="shapeView"'));
+  const listed = [...html.slice(start, end).matchAll(/<li>([^<]+)<\/li>/g)].map(m => m[1].toLowerCase());
+  const choices = [...html.matchAll(/data-value="(book|movie|series|song|game|comic|podcast)"/g)].map(m => m[1]);
+  assert.deepEqual(listed, choices);
+  assert.equal(listed.length, 7);
+});

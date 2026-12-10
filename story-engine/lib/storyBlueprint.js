@@ -1,6 +1,6 @@
 // lib/storyBlueprint.js
 
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import * as Story from '../models/storyModel.js';
 import * as Chapter from '../models/chapterModel.js';
 import { creativeProfileContext, upsertCreativeProfile } from './creativeProfile.js';
@@ -199,7 +199,20 @@ function continuationOptions(blueprint, seedGate) {
   return ranked;
 }
 
-function hydrateBlueprint(row) {
+// Bind new conversion authority to the exact manuscript and preset, not timestamps.
+function seedSourceHash(story, chapters, profile) {
+  if (!story) return null;
+  const source = {
+    workspace_id: story.workspace_id, title: story.title, genre: story.genre, pitch: story.pitch,
+    profile,
+    chapters: [...chapters].sort((a,b) => a.position-b.position || a.id-b.id)
+      .map(chapter => ({ id: chapter.id, position: chapter.position, title: chapter.title,
+        content: chapter.content, text: chapter.text }))
+  };
+  return 'sha256:' + createHash('sha256').update(JSON.stringify(source)).digest('hex');
+}
+
+function hydrateBlueprint(db, row) {
   if (!row) return null;
   const blueprint = parseJson(row.blueprint_json, {}) || {};
   const validation = parseJson(row.validation_json, {}) || {};
@@ -216,7 +229,11 @@ function hydrateBlueprint(row) {
   const claimsReady = validation.passed === true || gate?.conversion_ready === true ||
     gate?.status === 'conversion_ready' || recordedGate?.conversion_ready === true ||
     (Array.isArray(blueprint.continuation_options) && blueprint.continuation_options.length > 0);
-  if (claimsReady && !(validation.passed === true && hasCompletePhaseEvidence(gate) &&
+  const currentHash = claimsReady ? seedSourceHash(Story.get(db, row.source_workspace_id),
+    Chapter.list(db, row.source_workspace_id), creativeProfileContext(db, row.source_workspace_id)) : null;
+  const sourceMatches = currentHash !== null && gate?.source_hash === currentHash &&
+    recordedGate?.source_hash === currentHash;
+  if (claimsReady && !(sourceMatches && validation.passed === true && hasCompletePhaseEvidence(gate) &&
       hasCompletePhaseEvidence(recordedGate) &&
       gate.ooda_decision.decision_id === recordedGate.ooda_decision.decision_id &&
       gate.redteam_seed_check.challenged_at === recordedGate.redteam_seed_check.challenged_at)) {
@@ -227,8 +244,9 @@ function hydrateBlueprint(row) {
         proof: { ...blueprint.proof, validated_seed_source: false } },
       validation: { ...validation, passed: false, status: 'requires_revalidation', seed_gate: blockedGate,
         findings: [...(Array.isArray(validation.findings) ? validation.findings : []), {
-          severity: 'critical', code: 'seed_phase_evidence_missing_or_inconsistent',
-          message: 'Rebuild the seed to obtain consistent Lindymode, OODA and Redteam phase receipts.'
+          severity: 'critical', code: sourceMatches ? 'seed_phase_evidence_missing_or_inconsistent' : 'seed_source_revision_changed_or_unbound',
+          message: sourceMatches ? 'Rebuild the seed to obtain consistent Lindymode, OODA and Redteam phase receipts.' :
+            'Rebuild the seed to validate the current manuscript and Creative Profile.'
         }] }
     };
   }
@@ -250,7 +268,8 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
   if (!story) throw new Error('Source workspace not found.');
   const chapters = Chapter.list(db, sourceWorkspaceId);
   const profile = creativeProfileContext(db, sourceWorkspaceId);
-  const genome = getStoryGenome(db, sourceWorkspaceId) || buildStoryGenome(db, sourceWorkspaceId);
+  const genome = buildStoryGenome(db, sourceWorkspaceId);
+  const sourceHash = seedSourceHash(story, chapters, profile);
   const fullText = sourceText(chapters);
   const lindymodeValidation = validateLindymodeSeed(profile, chapters);
   const childProfile = profile?.instructions?.children_book_profile || getChildrenBookProfile(profile?.audience, profile?.medium);
@@ -288,6 +307,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
   const seedGate = {
     required_order: ['book', 'lindymode_validation', 'ooda_decision', 'redteam_seed_check', 'conversion_ready'],
     status,
+    source_hash: sourceHash,
     conversion_ready: status === 'conversion_ready',
     lindymode_validation: lindymodeValidation,
     ooda_decision: oodaDecision,
@@ -353,6 +373,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
     payload: {
       blueprint_id: blueprintId,
       status,
+      source_hash: sourceHash,
       lindymode_validated: lindymodeValidation.passed,
       ooda_cleared: oodaDecision.passed,
       redteam_cleared: redteam.passed,
@@ -362,12 +383,12 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
     }
   });
 
-  return hydrateBlueprint(db.prepare('SELECT * FROM story_blueprints WHERE blueprint_id=?').get(blueprintId));
+  return hydrateBlueprint(db, db.prepare('SELECT * FROM story_blueprints WHERE blueprint_id=?').get(blueprintId));
 }
 
 export function getStoryBlueprint(db, sourceWorkspaceId) {
   ensureBlueprintSchema(db);
-  return hydrateBlueprint(db.prepare('SELECT * FROM story_blueprints WHERE source_workspace_id=?').get(sourceWorkspaceId));
+  return hydrateBlueprint(db, db.prepare('SELECT * FROM story_blueprints WHERE source_workspace_id=?').get(sourceWorkspaceId));
 }
 
 export function listBlueprintConversions(db, blueprintId) {

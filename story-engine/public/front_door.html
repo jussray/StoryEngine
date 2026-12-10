@@ -172,6 +172,9 @@
     #frontView .polaroid img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 2px; }
     #frontView .polaroid span { display: block; font-size: 10px; line-height: 1.25; overflow-wrap: anywhere; padding-top: 4px; }
     @media (max-width: 420px) { #frontView .collage { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    /* Format directory stays inside the creator shell. */
+    #frontView .medium-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; list-style: none; padding: 0; margin: 16px 0 0; min-width: 0; }
+    #frontView .medium-strip li { padding: 8px 4px; border: 1px solid var(--line); border-radius: 10px; text-align: center; font-size: 12px; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
@@ -288,6 +291,15 @@
           <button class="primary" id="startBtn" type="button" disabled>Begin creating <span aria-hidden="true">→</span></button>
         </div>
         <p class="status" id="frontStatus" aria-live="polite"></p>
+        <ul class="medium-strip" aria-label="Formats you can make">
+          <li>Book</li>
+          <li>Movie</li>
+          <li>Series</li>
+          <li>Song</li>
+          <li>Game</li>
+          <li>Comic</li>
+          <li>Podcast</li>
+        </ul>
         <p class="creator-footnote">Your imagination is the starting point. ✧</p>
       </div>
 
@@ -484,7 +496,7 @@
     const passwordInput = document.getElementById('loginPassword');
     const emailBtn = document.getElementById('emailLoginBtn');
     const emailMessage = document.getElementById('emailLoginMessage');
-    const accountPreview = Boolean(document.querySelector('meta[name="storyengine-local-account-preview"]'));
+    const accountPreview = Boolean(document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-login"]'));
     if (accountPreview) {
       loginForm.classList.add('hidden');
       document.getElementById('accessKeyNote').classList.add('hidden');
