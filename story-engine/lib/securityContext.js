@@ -180,8 +180,16 @@ export function publicAccountLocalPreviewEnabled() {
     && process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW === 'true';
 }
 
+// Opt-in is distinct from the local-only credential preview. Environment
+// configuration alone never establishes provider/project authorization.
+export function publicAccountLoginEnabled() {
+  return process.env.NODE_ENV === 'production'
+    && process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN === 'enabled';
+}
+
 function scopedCredentialStillAuthorizes(session) {
   if (session.credential_type === 'public_account_local_preview') return publicAccountLocalPreviewEnabled();
+  if (session.credential_type === 'public_account') return publicAccountLoginEnabled();
   if (session.credential_type !== 'scoped_api_key') return true;
   if (!session.credential_fingerprint) return false;
 
@@ -246,9 +254,11 @@ export function issueSession(identity) {
     throw new Error('Production session persistence is not configured.');
   }
   const isLocalPreview = identity.type === 'public_account_local_preview';
+  const isPublicAccount = identity.type === 'public_account';
   if (isLocalPreview && !publicAccountLocalPreviewEnabled()) throw new Error('Local account preview is disabled.');
+  if (isPublicAccount && !publicAccountLoginEnabled()) throw new Error('Public account login is disabled.');
   const token = randomBytes(32).toString('base64url');
-  const ttlMs = isLocalPreview ? Math.min(sessionTtlMs(), 15 * 60_000) : sessionTtlMs();
+  const ttlMs = isLocalPreview || isPublicAccount ? Math.min(sessionTtlMs(), 15 * 60_000) : sessionTtlMs();
   const now = Date.now();
   const record = {
     session_id: `session_${randomUUID()}`,
