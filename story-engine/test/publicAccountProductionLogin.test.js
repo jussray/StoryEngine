@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { EventEmitter } from 'node:events';
 import { createRouter } from '../lib/miniRouter.js';
-import { configureSessionStore, requireAuth, requestContext } from '../lib/securityContext.js';
+import { configureSessionStore, requireAuth, requestContext, enforceWorkspaceAccess } from '../lib/securityContext.js';
 import authSessionRoutes, { isPublicAccountLogin, isPublicAccountFrontdoorRequest } from '../routes/authSession.js';
 
 const canonical = 'https://storyengine.jussco.company';
@@ -46,13 +46,24 @@ test('public account login stays disabled until explicitly enabled, then uses ve
   try {
     Object.assign(process.env,config);
     configureSessionStore(db);
+    db.exec(`CREATE TABLE stories (workspace_id TEXT NOT NULL, tenant_id TEXT NOT NULL);
+      CREATE TABLE workspace_memberships (workspace_id TEXT NOT NULL, tenant_id TEXT NOT NULL, actor_id TEXT NOT NULL);`);
+    db.prepare('INSERT INTO stories (workspace_id, tenant_id) VALUES (?,?)').run('workspace-a','supabase:creator-a');
+    db.prepare('INSERT INTO workspace_memberships (workspace_id, tenant_id, actor_id) VALUES (?,?,?)')
+      .run('workspace-a','supabase:creator-a','supabase:creator-a');
     let calls=0;
     const router=createRouter({maxBodyBytes:4096});
     router.use('/api',requestContext);
+    router.use('/api',(req,res,next)=>{req.db=db;next();});
     router.use('/api',(req,res,next)=>{
       const path=new URL(req.url,'http://localhost').pathname;
       return isPublicAccountLogin(req,path)?next():requireAuth(req,res,next);
     });
+    router.use('/api', (req,res,next)=>{
+      const path=new URL(req.url,'http://localhost').pathname;
+      return isPublicAccountLogin(req,path)?next():enforceWorkspaceAccess(req,res,next);
+    });
+    router.get('/api/private', (_req,res)=>{res.writeHead(200);res.end('authorized');});
     authSessionRoutes(router,{authenticate:async(email,password)=>{
       calls++;
       if(password!=='verified-password' || !['creator-a@example.test','creator-b@example.test'].includes(email)) return null;
@@ -94,6 +105,10 @@ test('public account login stays disabled until explicitly enabled, then uses ve
     assert.equal(meB.status,200);
     assert.equal(JSON.parse(meA.body).session.role,'creator');
     assert.notEqual(JSON.parse(meA.body).session.tenant_id,JSON.parse(meB.body).session.tenant_id);
+    const owned='/api/private?workspace_id=workspace-a';
+    assert.equal((await dispatch(router,'GET',owned,{cookie:cookie(a)})).status,200);
+    assert.equal((await dispatch(router,'GET',owned,{cookie:cookie(b)})).status,403);
+    assert.equal((await dispatch(router,'GET','/api/private?workspace_id=not-owned',{cookie:cookie(a)})).status,403);
 
     delete process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN;
     assert.equal((await dispatch(router,'GET','/api/auth/me',{cookie:cookie(a)})).status,401);
