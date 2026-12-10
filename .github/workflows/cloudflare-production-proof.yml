@@ -1,0 +1,66 @@
+name: Cloudflare Production Domain Proof
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storyengine-production-domain-proof
+  cancel-in-progress: true
+
+jobs:
+  production-domain:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: story-engine
+    env:
+      EXPECTED_HEAD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Verify immutable main head
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: story-engine/package-lock.json
+      - run: npm ci
+      - run: node --test test/productionFrontdoorTarget.test.js
+      - name: Resolve current deployed runtime or proven runtime-equivalent ancestor
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if receipt=$(timeout 20s node cloudflare-frontdoor/proof/resolve-runtime-sha.js "$EXPECTED_HEAD_SHA"); then
+              if [[ "$receipt" =~ ^EXPECTED_RUNTIME_SHA=[0-9a-f]{40}$ ]]; then
+                printf '%s\n' "$receipt" >> "$GITHUB_ENV"
+                exit 0
+              fi
+            fi
+            if (( attempt < 12 )); then sleep 20; fi
+          done
+          echo 'No exact or proven runtime-equivalent Railway release observed.' >&2
+          exit 1
+      - run: npx playwright install --with-deps chromium
+      - name: Prove deployed public domain against Railway
+        run: npx playwright test --config=playwright.production.config.js
+      - name: Retain production browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-frontdoor-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            story-engine/playwright-report/production-frontdoor/
+            story-engine/test-results/production-frontdoor/
+          if-no-files-found: warn
+          retention-days: 30
