@@ -5,7 +5,8 @@
       "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
         "X-MCP-Toolsets": "repos,issues,pull_requests,actions,code_security,secret_protection",
-        "X-MCP-Lockdown": "true"
+        "X-MCP-Lockdown": "true",
+        "X-MCP-Readonly": "true"
       }
     },
     "supabase": {
@@ -25,6 +26,10 @@
         "--browser",
         "chromium"
       ]
+    },
+    "microsoft-learn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp"
     }
   }
 }
