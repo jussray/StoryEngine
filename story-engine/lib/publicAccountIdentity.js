@@ -91,3 +91,12 @@ export function preparePublicAccountEmailRequest(flow, input, {env = process.env
   if (flow === 'signup') body.password = input.password;
   return {url:url.toString(),body,verifier};
 }
+
+
+// Opt-in only: never expose the public password endpoint merely because
+// a URL or publishable key was configured. The project ref is pinned above.
+export function publicAccountProductionEnabled(env = process.env) {
+  return env.NODE_ENV === 'production'
+    && env.STORYENGINE_PUBLIC_AUTH_PRODUCTION === 'true'
+    && Boolean(resolvePublicAuthTarget(env));
+}
