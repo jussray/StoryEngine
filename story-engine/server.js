@@ -19,7 +19,8 @@ import { llmRoutingSnapshot } from './lib/llmClient.js';
 import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardrails.js';
 import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
-import authSessionRoutes, { isLocalAccountLogin, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
+import authSessionRoutes, { isPublicAccountLogin, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
+import { publicAccountProductionEnabled } from './lib/publicAccountIdentity.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -88,12 +89,12 @@ router.use('/api', (req, res, next) => {
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isPublicAccountLogin(req, pathname)) return next();
   return requireAuth(req, res, next);
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isLocalAccountLogin(req, pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isPublicAccountLogin(req, pathname)) return next();
   return enforceWorkspaceAccess(req, res, next);
 });
 router.use('/api/control-room', enforceOperatorApiBoundary);
@@ -183,7 +184,7 @@ function setPublicSecurityHeaders(res, contentType) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
 }
 
-function serveStatic(filePath, ext, res, { accountPreview = false } = {}) {
+function serveStatic(filePath, ext, res, { accountPreview = false, accountProduction = false } = {}) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -196,7 +197,12 @@ function serveStatic(filePath, ext, res, { accountPreview = false } = {}) {
       ? html
       : html.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
     res.writeHead(200, { 'Content-Type': MIME[ext] });
-    res.end(accountPreview ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-local-account-preview">') : injected);
+    const marked = accountPreview
+      ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-local-account-preview">')
+      : accountProduction
+        ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-public-account-enabled">')
+        : injected;
+    res.end(marked);
     return;
   }
   res.writeHead(200, { 'Content-Type': contentTypeFor(ext) });
@@ -262,7 +268,8 @@ const server = createServer((req, res) => {
   if (ext === '.html' || ext === '.js') {
     enforcePageAccess(urlPath, req, res, () => {
       if (existsSync(filePath)) serveStatic(filePath, ext, res, {
-        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req),
+        accountProduction: urlPath === '/front_door.html' && publicAccountProductionEnabled()
       });
       else {
         res.writeHead(404);
@@ -273,7 +280,8 @@ const server = createServer((req, res) => {
   }
 
   if (existsSync(filePath)) serveStatic(filePath, ext, res, {
-        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req)
+        accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req),
+        accountProduction: urlPath === '/front_door.html' && publicAccountProductionEnabled()
       });
   else {
     res.writeHead(404);
