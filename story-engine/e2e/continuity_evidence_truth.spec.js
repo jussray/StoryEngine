@@ -110,3 +110,27 @@ test('Control Room shows historical seed phases without treating unknown evidenc
   await expect(section).toContainText('OODA: not run · Redteam: not run');
   await expect(titles.nth(2)).toHaveText('Conversion-ready at observation');
 });
+
+
+test('Control Room artifact catalog uses a workspace-scoped summary and shows content hash', async ({ page }) => {
+  await establishBrowserSession(page);
+  await page.route('**/api/control-room/stream', route => route.abort());
+  await page.route('**/api/control-room/overview', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({
+      control_room_generated_at: 1000, workspaces: [{ workspace_id: 'test-workspace', title: 'Test Workspace' }]
+    })
+  }));
+  await page.route('**/api/workspaces/test-workspace/artifacts?view=summary&limit=50', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify([
+      { artifact_id: 'test-artifact', title: 'Stored manuscript', kind: 'html_preview', run_id: 'run-one',
+        validation_status: 'unknown', content_hash: 'a'.repeat(64) }
+    ])
+  }));
+  await page.goto('/control_room.html');
+  const section = page.getByTestId('artifact-explorer');
+  await section.locator('#artifactWorkspace').selectOption('test-workspace');
+  await expect(section.locator('#artifactCatalog')).toContainText('Stored manuscript');
+  await expect(section.locator('#artifactCatalog')).toContainText('unknown');
+  await expect(section.locator('#artifactCatalog')).toContainText('Content hash: ' + 'a'.repeat(64));
+  await expect(section.getByRole('link', { name: 'Open artifact preview' })).toHaveAttribute('href','/api/artifacts/test-artifact/html');
+});
