@@ -42,3 +42,11 @@ test('visual composition uses background art, glass sign-in, and mobile layout',
   assert.match(css, /@media\s*\(max-width:\s*720px\)/);
   assert.match(css, /:focus-visible/);
 });
+
+test('historical artwork is confined to the authenticated creator card', () => {
+  const start = html.indexOf('<main id="creatorShell" class="app hidden">');
+  const collage = html.indexOf('<div class="collage"');
+  const end = html.indexOf('id="shapeView"');
+  assert.ok(start >= 0 && collage > start && collage < end);
+  assert.equal((html.slice(collage, end).match(/class="polaroid"/g) || []).length, 5);
+});
