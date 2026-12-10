@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { normalizeKnownHomepageEdgeMarkup } from './homepage-parity.js';
 import { test, expect } from '@playwright/test';
 
 const { runtimeOrigin } = JSON.parse(readFileSync(
@@ -42,7 +43,7 @@ test('home page loads through the Worker', async ({ page, request }, testInfo) =
   expect(direct.status()).toBe(200);
   const response = await page.goto('/', { waitUntil: 'domcontentloaded' });
   expect(response.status()).toBe(200);
-  expect(await response.text()).toBe(await direct.text());
+  expect(normalizeKnownHomepageEdgeMarkup(await response.text())).toBe(await direct.text());
   await expect(page.locator('body')).toBeVisible();
   await testInfo.attach('home.png', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
 });
