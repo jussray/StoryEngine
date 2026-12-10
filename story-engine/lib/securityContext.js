@@ -134,6 +134,12 @@ export function requestSessionToken(req) {
   return parseCookies(req.headers?.cookie || '')[SESSION_COOKIE_NAME] || '';
 }
 
+// The security module is the single owner of bootstrap credential headers.
+// Public account routes must not inspect or exchange them themselves.
+export function carriesExplicitCredentialHeaders(req) {
+  return ['authorization', 'x-api-key'].some(name => Object.hasOwn(req.headers || {}, name));
+}
+
 function legacyIdentity(key) {
   const configured = String(process.env.API_KEY || '').trim();
   const allowLegacy = process.env.NODE_ENV !== 'production' || process.env.ALLOW_LEGACY_API_KEY === 'true';
