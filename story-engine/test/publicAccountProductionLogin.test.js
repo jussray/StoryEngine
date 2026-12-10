@@ -48,9 +48,13 @@ test('public account login stays disabled until explicitly enabled, then uses ve
     configureSessionStore(db);
     db.exec(`CREATE TABLE stories (workspace_id TEXT NOT NULL, tenant_id TEXT NOT NULL);
       CREATE TABLE workspace_memberships (workspace_id TEXT NOT NULL, tenant_id TEXT NOT NULL, actor_id TEXT NOT NULL);`);
-    db.prepare('INSERT INTO stories (workspace_id, tenant_id) VALUES (?,?)').run('workspace-a','supabase:creator-a');
-    db.prepare('INSERT INTO workspace_memberships (workspace_id, tenant_id, actor_id) VALUES (?,?,?)')
-      .run('workspace-a','supabase:creator-a','supabase:creator-a');
+    for (const suffix of ['a', 'b']) {
+      const tenant = 'supabase:creator-' + suffix;
+      const workspace = 'workspace-' + suffix;
+      db.prepare('INSERT INTO stories (workspace_id, tenant_id) VALUES (?,?)').run(workspace, tenant);
+      db.prepare('INSERT INTO workspace_memberships (workspace_id, tenant_id, actor_id) VALUES (?,?,?)')
+        .run(workspace, tenant, tenant);
+    }
     let calls=0;
     const router=createRouter({maxBodyBytes:4096});
     router.use('/api',requestContext);
@@ -105,13 +109,17 @@ test('public account login stays disabled until explicitly enabled, then uses ve
     assert.equal(meB.status,200);
     assert.equal(JSON.parse(meA.body).session.role,'creator');
     assert.notEqual(JSON.parse(meA.body).session.tenant_id,JSON.parse(meB.body).session.tenant_id);
-    const owned='/api/private?workspace_id=workspace-a';
-    assert.equal((await dispatch(router,'GET',owned,{cookie:cookie(a)})).status,200);
-    assert.equal((await dispatch(router,'GET',owned,{cookie:cookie(b)})).status,403);
+    for (const [id, response] of [['a', a], ['b', b]]) {
+      for (const workspace of ['a', 'b']) {
+        const result = await dispatch(router,'GET','/api/private?workspace_id=workspace-' + workspace,{cookie:cookie(response)});
+        assert.equal(result.status, id === workspace ? 200 : 403);
+      }
+    }
     assert.equal((await dispatch(router,'GET','/api/private?workspace_id=not-owned',{cookie:cookie(a)})).status,403);
 
     delete process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN;
     assert.equal((await dispatch(router,'GET','/api/auth/me',{cookie:cookie(a)})).status,401);
+    assert.equal((await dispatch(router,'GET','/api/auth/me',{cookie:cookie(b)})).status,401);
   } finally {
     db.close();
     for(const [key,value] of Object.entries(previous)){

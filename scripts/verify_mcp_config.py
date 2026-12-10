@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = ["context7", "github", "playwright", "supabase"]
+EXPECTED = ["context7", "github", "microsoft-learn", "playwright", "supabase"]
 TOOLSETS = "repos,issues,pull_requests,actions,code_security,secret_protection"
 PLAYWRIGHT = "@playwright/mcp@0.0.78"
 STORYENGINE_PROJECT_REF = "tarnmxcjpvaxapnjnesf"
@@ -53,12 +53,18 @@ def validate(relative: str, servers: dict, expected_project_ref: str, require_st
     headers = github.get("headers", {})
     require(headers.get("X-MCP-Toolsets") == TOOLSETS, f"{relative}:github toolsets drifted")
     require(headers.get("X-MCP-Lockdown") == "true", f"{relative}:github lockdown must remain enabled while public")
+    require(headers.get("X-MCP-Readonly") == "true", f"{relative}:github research tools must remain read-only")
+    require(sum(key.lower() == "x-mcp-readonly" for key in headers) == 1,
+            f"{relative}:github read-only header must not have case-insensitive duplicates")
     require("Authorization" not in headers, f"{relative}:do not commit GitHub authorization headers")
     require(headers.get("X-MCP-Insiders") != "true", f"{relative}:GitHub Insiders is private opt-in only")
 
     context7 = servers.get("context7", {})
     require(context7.get("type") == "http", f"{relative}:context7 must use HTTP")
     require(context7.get("url") == "https://mcp.context7.com/mcp", f"{relative}:context7 URL drifted")
+
+    require(servers.get("microsoft-learn") == {"type": "http", "url": "https://learn.microsoft.com/api/mcp"},
+            f"{relative}:microsoft-learn must use the official credential-free HTTP configuration")
 
     playwright = servers.get("playwright", {})
     if require_stdio:
