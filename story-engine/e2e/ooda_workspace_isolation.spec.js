@@ -89,3 +89,52 @@ test('OODA snapshot, timeline, and live SSE enforce global administrator authori
     cleanup.close();
   }
 });
+
+test('all operator SSE endpoints require a server-issued administrator session', async ({ page, request }) => {
+  const streams = [
+    { path: '/api/control-room/stream', eventType: 'snapshot', array: false },
+    { path: '/api/performance/stream', eventType: 'performance', array: false },
+    { path: '/api/ooda/incidents', eventType: 'incidents', array: true },
+  ];
+
+  for (const { path } of streams) {
+    const anonymous = await request.get(path, { failOnStatusCode: false, timeout: 5000 });
+    expect(anonymous.status(), path).toBe(401);
+  }
+
+  await establishBrowserSession(page, CREATOR_BOOTSTRAP_KEY);
+  for (const { path } of streams) {
+    const denied = await page.context().request.get(path, { failOnStatusCode: false, timeout: 5000 });
+    expect(denied.status(), path).toBe(403);
+  }
+
+  expect((await page.context().request.post('/api/auth/logout')).status()).toBe(200);
+  await establishBrowserSession(page);
+  // The public guardrails document intentionally disallows network connections.
+  const operatorPage = await page.goto('/control_room.html');
+  expect(operatorPage?.status()).toBe(200);
+
+  const payloadShapes = await page.evaluate(async (endpoints) => Promise.all(endpoints.map(({ path, eventType, array }) =>
+    new Promise((resolve, reject) => {
+      const source = new EventSource(path);
+      const finish = (error, value) => {
+        clearTimeout(timer);
+        source.close();
+        if (error) reject(error);
+        else resolve(value);
+      };
+      const timer = setTimeout(() => finish(new Error('SSE timeout: ' + path)), 10000);
+      source.addEventListener('error', () => finish(new Error('SSE failure: ' + path)));
+      source.addEventListener(eventType, event => {
+        try {
+          const data = JSON.parse(event.data);
+          finish(null, array ? Array.isArray(data) : data !== null && typeof data === 'object' && !Array.isArray(data));
+        } catch (error) {
+          finish(error);
+        }
+      }, { once: true });
+    })
+  )), streams);
+
+  expect(payloadShapes).toEqual([true, true, true]);
+});
