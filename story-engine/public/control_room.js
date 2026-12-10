@@ -144,8 +144,39 @@ function renderSeedReceipts(data){
   }
 }
 
+let artifactRequest = 0;
+function renderArtifactWorkspaceOptions(data){
+  const select=$('artifactWorkspace'), previous=select.value;
+  const choices=(data.workspaces||[]).filter(item=>typeof item.workspace_id==='string');
+  select.replaceChildren(new Option('Select workspace',''));
+  for(const item of choices) select.add(new Option(item.title||item.workspace_id,item.workspace_id));
+  if(choices.some(item=>item.workspace_id===previous)) select.value=previous;
+  else if(previous){artifactRequest++;$('artifactCatalog').textContent='Select a workspace to inspect artifacts.';}
+}
+async function loadArtifactCatalog(){
+  const workspace=$('artifactWorkspace').value, sequence=++artifactRequest, target=$('artifactCatalog');
+  target.replaceChildren();
+  if(!workspace){target.textContent='Select a workspace to inspect artifacts.';return;}
+  target.textContent='Loading artifacts…';
+  try{
+    const rows=await api('/api/workspaces/'+encodeURIComponent(workspace)+'/artifacts?view=summary&limit=50');
+    if(sequence!==artifactRequest||$('artifactWorkspace').value!==workspace)return;
+    if(!Array.isArray(rows)) throw new Error('Artifact catalog unavailable.');
+    target.replaceChildren();
+    if(!rows.length){target.textContent='No persisted artifacts for this workspace.';return;}
+    for(const item of rows){
+      const row=document.createElement('div');row.className='row';
+      const name=document.createElement('div');name.className='row-title';name.textContent=item.title||item.artifact_id;
+      const meta=document.createElement('div');meta.className='row-meta';meta.textContent=[item.kind,item.validation_status||'unknown',item.run_id||'No run reference'].join(' · ');
+      const hash=document.createElement('div');hash.className='row-meta';hash.textContent='Content hash: '+(item.content_hash||'unknown');
+      const link=document.createElement('a');link.href='/api/artifacts/'+encodeURIComponent(item.artifact_id)+'/html';link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open artifact preview';
+      row.append(name,meta,hash,link);target.append(row);
+    }
+  }catch(error){if(sequence===artifactRequest)target.textContent='Artifact catalog unavailable: '+error.message;}
+}
+
 function render(data){
-  renderStats(data); renderBrain(data); renderSeedReceipts(data); renderOperator(data); renderAlerts(data); renderIncidents(data); renderPipeline(data); renderWorkspaces(data); renderLessons(data); renderConfidence(data);
+  renderStats(data); renderBrain(data); renderSeedReceipts(data); renderArtifactWorkspaceOptions(data); renderOperator(data); renderAlerts(data); renderIncidents(data); renderPipeline(data); renderWorkspaces(data); renderLessons(data); renderConfidence(data);
   $('updated').textContent=`Updated ${new Date(data.control_room_generated_at||data.generated_at).toLocaleString()}`;
 }
 
@@ -161,6 +192,8 @@ function connectStream(){
 }
 
 $('refresh').addEventListener('click',load);
+$('artifactRefresh').addEventListener('click',loadArtifactCatalog);
+$('artifactWorkspace').addEventListener('change',loadArtifactCatalog);
 $('operatorForm').addEventListener('submit',async event=>{
   event.preventDefault(); $('operatorStatus').textContent='Saving…';
   try{
