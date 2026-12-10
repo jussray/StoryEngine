@@ -72,6 +72,7 @@ test('public account login stays disabled until explicitly enabled, then uses ve
     assert.equal(isPublicAccountFrontdoorRequest({headers:{host:'attacker.example'}}),false);
     assert.equal((await dispatch(router,'POST',path,{...headers,origin:'https://attacker.example'},{email:'creator-a@example.test',password:'verified-password'})).status,403);
     assert.equal((await dispatch(router,'POST',path,{...headers,'content-type':'text/plain'},{email:'creator-a@example.test',password:'verified-password'})).status,403);
+    assert.equal((await dispatch(router,'POST',path,{...headers,'x-api-key':'wrong-credential'},{email:'creator-a@example.test',password:'verified-password'})).status,403);
     assert.equal(calls,0);
 
     const login=async email=>dispatch(router,'POST',path,headers,{email,password:'verified-password',role:'administrator',tenant_id:'founder'});
