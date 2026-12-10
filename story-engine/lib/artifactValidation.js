@@ -362,3 +362,23 @@ export function listArtifacts(db, workspaceId, limit = 50) {
     LIMIT ?
   `).all(workspaceId, Math.max(1, Math.min(200, Number(limit) || 50))).map(hydrateArtifact);
 }
+
+
+/** Workspace-scoped catalog; omit manuscript, metadata and raw validation payloads. */
+export function listArtifactSummaries(db, workspaceId, limit = 50) {
+  ensureArtifactSchema(db);
+  const n = Number(limit);
+  const bounded = Number.isFinite(n) ? Math.max(1, Math.min(200, Math.trunc(n))) : 50;
+  return db.prepare(`
+    SELECT artifact_id, workspace_id, run_id, kind, title, status, content_hash,
+           validation_json, created_at, updated_at
+    FROM story_artifacts WHERE workspace_id=?
+    ORDER BY created_at DESC, id DESC LIMIT ?
+  `).all(workspaceId, bounded).map(({ validation_json, ...row }) => {
+    const proof = safeJson(validation_json, {});
+    const validation_status = row.status === 'validated' && proof?.passed === true && proof?.real_route_proof === true
+      ? 'route_validated' : row.status === 'failed' && proof?.passed === false
+      ? 'failed' : row.status === 'generated' ? 'not_validated' : 'unknown';
+    return { ...row, validation_status };
+  });
+}
