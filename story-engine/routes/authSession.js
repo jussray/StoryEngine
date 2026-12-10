@@ -2,6 +2,7 @@ import { authenticatePublicAccountPassword, resolvePublicAuthTarget } from '../l
 import { json } from '../lib/miniRouter.js';
 import {
   authSnapshot,
+  carriesExplicitCredentialHeaders,
   clearSessionCookie,
   issueSession,
   publicAccountLocalPreviewEnabled,
@@ -57,8 +58,7 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
     const productionAllowed = productionLogin && !localPreview &&
       isPublicAccountFrontdoorRequest(req) && origin === PRODUCTION_ORIGIN &&
       req.headers?.['sec-fetch-site'] === 'same-origin' &&
-      !Object.hasOwn(req.headers || {}, 'authorization') &&
-      !Object.hasOwn(req.headers || {}, 'x-api-key');
+      !carriesExplicitCredentialHeaders(req);
     if (!jsonContentType || (!localAllowed && !productionAllowed)) {
       return json(res, 403, {error: localPreview ? 'local_account_preview_only' : 'public_account_origin_forbidden'});
     }
