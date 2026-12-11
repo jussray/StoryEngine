@@ -39,7 +39,8 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
   let cursor = bodyEnd;
   const seen = new Set();
   while (cursor > 0) {
-    const end = seen.size === 0 && html[cursor - 1] === '\n' ? cursor - 1 : cursor;
+    // The edge may emit one line break between consecutive pinned scripts.
+    const end = html[cursor - 1] === '\n' ? cursor - 1 : cursor;
     const closeAt = end - scriptEnd.length;
     if (closeAt < 0 || !html.endsWith(scriptEnd, end)) break;
     const start = Math.max(html.lastIndexOf('<script>', closeAt),
