@@ -20,6 +20,7 @@ import { publicL99GuardrailSnapshot, renderL99GuardrailPage } from './lib/guardr
 import { runtimeIdentitySnapshot } from './lib/runtimeIdentity.js';
 
 import authSessionRoutes, { isPublicAccountLogin, isPublicAccountFrontdoorRequest, isLoopbackAccountPreviewRequest } from './routes/authSession.js';
+import {isPublicSignupHost, isPublicSignupStart, SIGNUP_PAGE, SIGNUP_CONFIRM, SIGNUP_UNAVAILABLE} from './lib/publicAccountSignup.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
 import chapterRoutes from './routes/chapters.js';
@@ -88,16 +89,16 @@ router.use('/api', (req, res, next) => {
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isPublicAccountLogin(req, pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isPublicAccountLogin(req, pathname) || isPublicSignupStart(req, pathname)) return next();
   return requireAuth(req, res, next);
 });
 router.use('/api', (req, res, next) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isPublicAccountLogin(req, pathname)) return next();
+  if (EXTERNAL_AUTHORITY_PATHS.has(pathname) || isPublicAccountLogin(req, pathname) || isPublicSignupStart(req, pathname)) return next();
   return enforceWorkspaceAccess(req, res, next);
 });
 router.use('/api/control-room', enforceOperatorApiBoundary);
-authSessionRoutes(router);
+authSessionRoutes(router, {db});
 storyRoutes(router, db);
 outlineRoutes(router, db);
 chapterRoutes(router, db);
@@ -183,7 +184,7 @@ function setPublicSecurityHeaders(res, contentType) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
 }
 
-function serveStatic(filePath, ext, res, { accountPreview = false, accountPublic = false } = {}) {
+function serveStatic(filePath, ext, res, { accountPreview = false, accountPublic = false, accountSignup = false } = {}) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -192,9 +193,10 @@ function serveStatic(filePath, ext, res, { accountPreview = false, accountPublic
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Security-Policy', DOCUMENT_CSP);
     const html = readFileSync(filePath, 'utf8');
-    const injected = html.includes('/l99_auth.js')
-      ? html
-      : html.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
+    const withSignup = accountSignup ? html.replace('<!-- PUBLIC_ACCOUNT_SIGNUP -->', '<p><a href="/signup">Create an account with email</a></p>') : html;
+    const injected = withSignup.includes('/l99_auth.js')
+      ? withSignup
+      : withSignup.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
     res.writeHead(200, { 'Content-Type': MIME[ext] });
     res.end(accountPublic
       ? injected.replace('<!-- LOCAL_ACCOUNT_PREVIEW -->', '<meta name="storyengine-public-account-login">')
@@ -245,7 +247,7 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (req.url.startsWith('/api/')) {
+  if (url.pathname === SIGNUP_PAGE || url.pathname === SIGNUP_CONFIRM || url.pathname === SIGNUP_UNAVAILABLE || req.url.startsWith('/api/')) {
     router.handle(req, res);
     return;
   }
@@ -265,7 +267,8 @@ const server = createServer((req, res) => {
     enforcePageAccess(urlPath, req, res, () => {
       if (existsSync(filePath)) serveStatic(filePath, ext, res, {
         accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req),
-        accountPublic: urlPath === '/front_door.html' && isPublicAccountFrontdoorRequest(req)
+        accountPublic: urlPath === '/front_door.html' && isPublicAccountFrontdoorRequest(req),
+        accountSignup: urlPath === '/front_door.html' && isPublicSignupHost(req)
       });
       else {
         res.writeHead(404);
@@ -277,7 +280,8 @@ const server = createServer((req, res) => {
 
   if (existsSync(filePath)) serveStatic(filePath, ext, res, {
         accountPreview: urlPath === '/front_door.html' && isLoopbackAccountPreviewRequest(req),
-        accountPublic: urlPath === '/front_door.html' && isPublicAccountFrontdoorRequest(req)
+        accountPublic: urlPath === '/front_door.html' && isPublicAccountFrontdoorRequest(req),
+        accountSignup: urlPath === '/front_door.html' && isPublicSignupHost(req)
       });
   else {
     res.writeHead(404);
