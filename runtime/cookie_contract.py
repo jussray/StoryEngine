@@ -50,25 +50,32 @@ def verify_cookie_contract(root: Path) -> list[str]:
         errors.append("scanRoots must be an array")
         scan_roots = []
 
-    if len(cookies) != 1:
-        errors.append("exactly one declared browser cookie is allowed")
-    else:
-        cookie = cookies[0]
-        if not isinstance(cookie, dict):
-            errors.append("declared cookie must be an object")
-        else:
-            if cookie.get("name") != EXPECTED_COOKIE:
-                errors.append(f"only {EXPECTED_COOKIE} may be declared")
-            if cookie.get("writer") != SESSION_ROUTE_PATH:
-                errors.append("session cookie writer must be authSession route")
-            if cookie.get("generator") != SERVER_AUTH_PATH:
-                errors.append("session cookie generator must be securityContext")
-            if cookie.get("httpOnly") is not True:
-                errors.append("session cookie must be HttpOnly")
-            if cookie.get("sameSite") != "Strict":
-                errors.append("session cookie must use SameSite=Strict")
-            if cookie.get("secureInProduction") is not True:
-                errors.append("session cookie must be Secure in production")
+    allowed_cookie_names = {EXPECTED_COOKIE, "__Secure-storyengine_signup"}
+    declared = {entry.get("name"): entry for entry in cookies if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
+    if len(cookies) != 2 or set(declared) != allowed_cookie_names:
+        errors.append("only the session and signup confirmation handle may be declared")
+
+    for name, generator, same_site in (
+        (EXPECTED_COOKIE, SERVER_AUTH_PATH, "Strict"),
+        ("__Secure-storyengine_signup", "story-engine/lib/publicAccountFlowStore.js", "Lax"),
+    ):
+        cookie = declared.get(name)
+        if cookie is None:
+            continue
+        if cookie.get("writer") != SESSION_ROUTE_PATH or cookie.get("generator") != generator:
+            errors.append(f"invalid cookie writer or generator: {name}")
+        if cookie.get("httpOnly") is not True or cookie.get("secureInProduction") is not True:
+            errors.append(f"cookie must be HttpOnly and Secure in production: {name}")
+        if cookie.get("sameSite") != same_site:
+            errors.append(f"invalid SameSite mode: {name}")
+        if name != EXPECTED_COOKIE and (
+            cookie.get("path") != "/auth/confirm" or
+            cookie.get("maxAgeSeconds") != 600 or
+            cookie.get("hostOnly") is not True or
+            cookie.get("secureAlways") is not True or
+            cookie.get("contains") != ["random opaque signup transaction handle"]
+        ):
+            errors.append("signup cookie must be a short-lived, host-only confirmation handle")
 
     allowed = {str(path).replace("\\", "/") for path in writers}
     if allowed != {SESSION_ROUTE_PATH}:

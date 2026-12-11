@@ -1,3 +1,4 @@
+import {createPublicSignupHandlers, SIGNUP_PAGE, SIGNUP_START, SIGNUP_CONFIRM, SIGNUP_UNAVAILABLE, SIGNUP_COOKIE, SIGNUP_TTL_SECONDS} from '../lib/publicAccountSignup.js';
 import { authenticatePublicAccountPassword, resolvePublicAuthTarget } from '../lib/publicAccountIdentity.js';
 import { json } from '../lib/miniRouter.js';
 import {
@@ -42,7 +43,16 @@ export function isLocalAccountLogin(req, pathname) {
   return publicAccountLocalPreviewEnabled() && req.method === 'POST' && pathname === LOCAL_LOGIN;
 }
 
-export default function authSessionRoutes(router, { authenticate = authenticatePublicAccountPassword } = {}) {
+export default function authSessionRoutes(router, { authenticate = authenticatePublicAccountPassword, db, signupOptions = {} } = {}) {
+  const signup = createPublicSignupHandlers({...signupOptions,db,writeBrowserToken(res, value) {
+    const ttl = value ? SIGNUP_TTL_SECONDS : 0;
+    res.setHeader('Set-Cookie', SIGNUP_COOKIE + '=' + value +
+      '; Max-Age=' + ttl + '; Path=' + SIGNUP_CONFIRM + '; Secure; HttpOnly; SameSite=Lax');
+  }});
+  router.get(SIGNUP_PAGE, signup.page);
+  router.post(SIGNUP_START, signup.start);
+  router.get(SIGNUP_CONFIRM, signup.confirm);
+  router.get(SIGNUP_UNAVAILABLE, signup.unavailable);
   let windowStart = 0;
   let attempts = 0;
 

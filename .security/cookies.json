@@ -33,6 +33,32 @@
         "provenance payloads",
         "authorization claims"
       ]
+    },
+    {
+      "name": "__Secure-storyengine_signup",
+      "writer": "story-engine/routes/authSession.js",
+      "generator": "story-engine/lib/publicAccountFlowStore.js",
+      "purpose": "Opaque, single-use email confirmation transaction handle; never a session.",
+      "httpOnly": true,
+      "sameSite": "Lax",
+      "secureInProduction": true,
+      "secureAlways": true,
+      "hostOnly": true,
+      "path": "/auth/confirm",
+      "maxAgeSeconds": 600,
+      "contains": [
+        "random opaque signup transaction handle"
+      ],
+      "mustNotContain": [
+        "API keys",
+        "provider tokens",
+        "PKCE verifier",
+        "authorization claims",
+        "email addresses",
+        "passwords",
+        "tenant data",
+        "workspace data"
+      ]
     }
   ],
   "nonCookieState": [
