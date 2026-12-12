@@ -1,6 +1,6 @@
 # HeyGen avatar-video fallback — source contract (v1)
 
-**Status:** Feature-branch implementation; NOT deployed and NOT provider-verified.
+**Status:** Adapter is present in the source tree; paid submissions remain default-disabled in code, and live HeyGen acceptance is NOT verified here.
 The LEEVIZE self-hosted/open-weight render lane remains primary.
 The fallback supports ONE speaking-avatar shot per request, not general text-to-video.
 
@@ -35,7 +35,17 @@ The fixed provider API endpoints (verified against HeyGen documentation on Octob
 POST https://api.heygen.com/v3/videos
 GET https://api.heygen.com/v3/videos/{video_id}
 
-This uses HeyGen v3 avatar+voice text input, 720p and the approved shot aspect ratio. The fixed, persisted attempt ID is sent as HeyGen's Idempotency-Key. This provides additional provider-side protection within its documented 24-hour window. Arbitrary provider URLs are rejected
+This uses HeyGen v3 avatar+voice text input, 720p and the approved shot aspect ratio.
+The request now fixes `"engine":{"type":"avatar_iv"}` on the server rather
+than relying on an implicit provider default. HeyGen's December 9, 2026
+developer notice announces that omitted-engine v3 requests will default
+to Avatar 6 on January 1, 2027. Explicit Avatar IV preserves the current
+rendering lane; callers cannot override the engine via request JSON.
+An avatar look must independently support Avatar IV before an administrator
+consents to a credit-consuming render. Newer engines require a separately
+reviewed, explicitly approved source change. Existing reserved attempts
+whose historical request hashes lack the engine field must be reconciled,
+not resubmitted or rehashed automatically. The fixed, persisted attempt ID is sent as HeyGen's Idempotency-Key. This provides additional provider-side protection within its documented 24-hour window. Arbitrary provider URLs are rejected
 because the API origin is fixed in the adapter.
 
 ## Cost, consent and provider uncertainty
