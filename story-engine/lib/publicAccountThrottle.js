@@ -14,7 +14,10 @@ export function createPublicAccountThrottle({clock=Date.now}={}){
     const normalized=typeof email==='string'?email.trim().toLowerCase():'';
     const key=createHash('sha256').update(normalized).digest('hex');
     const count=attempts.get(key)??0;
-    if(count>=12 || (count===0 && attempts.size>=4096))return false;
+    if(count>=12)return false;
+    // Evict the oldest key when full; credential spraying must not globally
+    // deny unrelated creators. The Cloudflare edge limiter remains required.
+    if(count===0 && attempts.size>=4096)attempts.delete(attempts.keys().next().value);
     attempts.set(key,count+1);
     return true;
   };
