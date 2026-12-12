@@ -6,7 +6,7 @@ import authSessionRoutes from '../routes/authSession.js';
 import {isPublicSignupStart, SIGNUP_PAGE, SIGNUP_START, SIGNUP_CONFIRM, SIGNUP_UNAVAILABLE, SIGNUP_COOKIE} from '../lib/publicAccountSignup.js';
 import {createPublicAccountFlowStore} from '../lib/publicAccountFlowStore.js';
 
-const ref='tarnmxcjpvaxapnjnesf', origin='https://storyengine.jussco.company';
+const ref='iuxworqsqnyilbxrfctv', origin='https://storyengine.jussco.company';
 const enabled={STORYENGINE_PUBLIC_ACCOUNT_SIGNUP:'enabled',STORYENGINE_PUBLIC_ACCOUNT_LOGIN:'enabled',
   STORYENGINE_SUPABASE_PROJECT_REF:ref,SUPABASE_URL:'https://'+ref+'.supabase.co',STORYENGINE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture'};
 const host=Object.freeze({host:'storyengine.jussco.company','x-forwarded-proto':'https'});
