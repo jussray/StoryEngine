@@ -101,7 +101,7 @@ test('HeyGen submission requires validated preview, matching continuity, and val
   } finally { db.close(); }
 });
 
-test('submission persists evidence once, hashes request bytes, and cannot resubmit on duplicate request', async () => {
+test('submit pins approved engine even with caller overrides and never resubmits a duplicate', async () => {
   const db = new DatabaseSync(':memory:');
   const current = job();
   let count = 0;
@@ -122,8 +122,8 @@ test('submission persists evidence once, hashes request bytes, and cannot resubm
       return mockResponse({ data: { video_id: 'video_confirmed_123' } });
     };
     const [first, duplicate] = await Promise.all([
-      submitHeygenShot(db, current, input(current), { env, fetchImpl: fakeFetch }),
-      submitHeygenShot(db, current, input(current), { env, fetchImpl: fakeFetch })
+      submitHeygenShot(db, current, { ...input(current), engine: { type: 'heygen-avatar-6' } }, { env, fetchImpl: fakeFetch }),
+      submitHeygenShot(db, current, { ...input(current), engine: { type: 'avatar_v' } }, { env, fetchImpl: fakeFetch })
     ]);
     assert.equal(count, 1);
     assert.equal(first.reused, false);
