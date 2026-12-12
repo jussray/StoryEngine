@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveSupabaseCompanionTarget, appendSupabaseCompanionRequest } from '../lib/supabaseCompanionTransport.js';
 
-const ref = 'tarnmxcjpvaxapnjnesf';
+const ref = 'iuxworqsqnyilbxrfctv';
 const env = {
   SUPABASE_URL: `https://${ref}.supabase.co`,
   SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-jwt',
