@@ -15,11 +15,12 @@ test('one email cannot exhaust another creator\'s attempts, and casing cannot ev
   assert.equal(allow('creator@example.test'),true,'clock rollback resets the window');
 });
 
-test('bounded attempt ledger rejects new keys at capacity without evicting protected accounts',()=>{
+test('bounded attempt ledger does not globally lock out new creators at capacity',()=>{
   const allow=createPublicAccountThrottle({clock:()=>12345});
   for(let n=0;n<4096;n++) assert.equal(allow('account-'+n+'@example.test'),true);
-  assert.equal(allow('overflow@example.test'),false);
-  for(let n=0;n<11;n++) assert.equal(allow('account-0@example.test'),true);
+  assert.equal(allow('overflow@example.test'),true);
+  // Oldest slot is evicted: no global lockout and no unbounded map growth.
+  for(let n=0;n<12;n++) assert.equal(allow('account-0@example.test'),true);
   assert.equal(allow('account-0@example.test'),false);
   assert.equal(allow('account-1@example.test'),true);
 });
