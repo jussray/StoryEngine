@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 
 // Server-only account identity adapter. Never accepts caller-supplied roles or tenant claims.
-const PROJECT_REF = 'tarnmxcjpvaxapnjnesf';
+const PROJECT_REF = 'iuxworqsqnyilbxrfctv';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function resolvePublicAuthTarget(env = process.env) {
