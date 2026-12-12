@@ -136,6 +136,39 @@ function oodaAllowsSeedConversion(decision) {
     Number.isInteger(decision?.evidence?.state_version) && decision.evidence.state_version > 0;
 }
 
+// Bind conversion authority to the whole continuity evidence state, not only the
+// currently active incident set. Resolved/reclassified incidents must not make an
+// older seed approval silently valid again.
+function continuityEvidenceFingerprint(db, workspaceId, stateVersion) {
+  const incidents = db.prepare(`
+    SELECT id, incident_id, correlation_id, parent_event_id, chapter_id, event_type,
+      severity, status, reason, drift_score, details_json, recovery_action,
+      created_at, resolved_at
+    FROM lindymode_incidents
+    WHERE workspace_id = ?
+    ORDER BY id ASC
+  `).all(workspaceId).map(row => ({
+    id: row.id,
+    incident_id: row.incident_id,
+    correlation_id: row.correlation_id,
+    parent_event_id: row.parent_event_id,
+    chapter_id: row.chapter_id,
+    event_type: row.event_type,
+    severity: row.severity,
+    status: row.status,
+    reason: row.reason,
+    drift_score: Number(row.drift_score || 0),
+    details_json: row.details_json || '{}',
+    recovery_action: row.recovery_action,
+    created_at: row.created_at,
+    resolved_at: row.resolved_at
+  }));
+  return 'sha256:' + createHash('sha256').update(JSON.stringify({
+    state_version: stateVersion ?? null,
+    incidents
+  })).digest('hex');
+}
+
 function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
   if (!lindymodeValidation.passed) return { stage: 'ooda_decision', status: 'not_run', passed: false, decision_id: null, action: null, readiness: null, confidence_score: null, reasons: [], blockers: [], reason: 'lindymode_seed_validation_failed' };
   const decision = persistDecision(db, evaluateWorkspace(db, workspaceId));
@@ -154,6 +187,7 @@ function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
     reasons: decision.reasons,
     recovery_plan: decision.recovery_plan || [],
     state_version: decision.evidence?.state_version ?? null,
+    evidence_fingerprint: continuityEvidenceFingerprint(db, workspaceId, decision.evidence?.state_version ?? null),
     blockers
   };
 }
@@ -235,6 +269,8 @@ function hydrateBlueprint(db, row) {
       stages.every(stage => candidate[stage]?.status === 'completed' && candidate[stage]?.passed === true) &&
       candidate.ooda_decision.action === 'NORMAL' && candidate.ooda_decision.readiness === 'READY' &&
       Number.isInteger(candidate.ooda_decision.state_version) && candidate.ooda_decision.state_version > 0 &&
+      typeof candidate.ooda_decision.evidence_fingerprint === 'string' &&
+        candidate.ooda_decision.evidence_fingerprint.startsWith('sha256:') &&
       typeof candidate.ooda_decision.decision_id === 'string' && candidate.ooda_decision.decision_id.length > 0 &&
       Number.isFinite(candidate.redteam_seed_check.challenged_at) && candidate.redteam_seed_check.challenged_at > 0;
   }
@@ -248,9 +284,14 @@ function hydrateBlueprint(db, row) {
   // A prior pass cannot authorize a later conversion if operational evidence has changed.
   // Re-evaluate without persisting a new decision or modifying the historical receipt.
   const currentDecision = claimsReady && sourceMatches ? evaluateWorkspace(db, row.source_workspace_id) : null;
+  const currentEvidenceFingerprint = currentDecision
+    ? continuityEvidenceFingerprint(db, row.source_workspace_id, currentDecision.evidence.state_version)
+    : null;
   const currentOodaMatches = oodaAllowsSeedConversion(currentDecision) &&
     gate?.ooda_decision?.state_version === currentDecision.evidence.state_version &&
-    recordedGate?.ooda_decision?.state_version === currentDecision.evidence.state_version;
+    recordedGate?.ooda_decision?.state_version === currentDecision.evidence.state_version &&
+    gate?.ooda_decision?.evidence_fingerprint === currentEvidenceFingerprint &&
+    recordedGate?.ooda_decision?.evidence_fingerprint === currentEvidenceFingerprint;
   if (claimsReady && !(sourceMatches && currentOodaMatches && validation.passed === true && hasCompletePhaseEvidence(gate) &&
       hasCompletePhaseEvidence(recordedGate) &&
       gate.ooda_decision.decision_id === recordedGate.ooda_decision.decision_id &&
