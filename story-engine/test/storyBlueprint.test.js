@@ -389,3 +389,29 @@ test('missing Lindymode state cannot authorize a conversion', () => {
     assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
   } finally { db.close(); }
 });
+
+test('a continuity version change requires explicit rebuild even while the source stays ready', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const original = buildStoryBlueprint(db, workspaceId);
+    const originalGate = original.blueprint.seed_gate;
+    assert.equal(originalGate.ooda_decision.action, 'NORMAL');
+    assert.equal(originalGate.ooda_decision.readiness, 'READY');
+    assert.ok(originalGate.ooda_decision.state_version > 0);
+
+    // The manuscript and profile remain unchanged; only continuity evidence advances.
+    upsertState(db, workspaceId, { summary: 'Cloud brings gentle rain to the garden.' });
+    const stale = getBlueprintContinuationOptions(db, workspaceId);
+    assert.equal(stale.seed_gate.status, 'requires_revalidation');
+    assert.deepEqual(stale.options, []);
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+    assert.equal(listBlueprintConversions(db, original.blueprint_id).length, 0);
+
+    const rebuilt = buildStoryBlueprint(db, workspaceId);
+    assert.equal(rebuilt.validation.passed, true);
+    assert.equal(rebuilt.blueprint.seed_gate.ooda_decision.action, 'NORMAL');
+    assert.equal(rebuilt.blueprint.seed_gate.ooda_decision.state_version, originalGate.ooda_decision.state_version + 1);
+    assert.notEqual(rebuilt.blueprint.seed_gate.ooda_decision.decision_id, originalGate.ooda_decision.decision_id);
+  } finally { db.close(); }
+});
