@@ -124,6 +124,9 @@ function requestFor(job, input, env) {
   }
   return {
     type: 'avatar', avatar_id: avatarId, voice_id: voiceId,
+    // Preserve current Avatar IV rendering when HeyGen changes the omitted-engine default.
+    // Do not trust a caller-supplied engine selection to alter approved provider spend.
+    engine: { type: 'avatar_iv' },
     script: narration, aspect_ratio: job.blueprint?.aspect_ratio || '16:9',
     resolution: '720p', output_format: 'mp4'
   };
