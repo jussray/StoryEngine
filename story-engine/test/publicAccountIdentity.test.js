@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { authenticatePublicAccountPassword, preparePublicAccountEmailRequest, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
 
-const ref = 'tarnmxcjpvaxapnjnesf';
+const ref = 'iuxworqsqnyilbxrfctv';
 const env = {
   STORYENGINE_SUPABASE_PROJECT_REF: ref,
   SUPABASE_URL: `https://${ref}.supabase.co`,
