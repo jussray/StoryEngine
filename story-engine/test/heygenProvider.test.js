@@ -115,6 +115,8 @@ test('submission persists evidence once, hashes request bytes, and cannot resubm
       assert.equal(body.script, current.blueprint.shots[0].narration);
       assert.equal(body.aspect_ratio, '9:16');
       assert.equal(body.type, 'avatar');
+      // HeyGen changes the implicit default on 2027-01-01; pin legacy rendering.
+      assert.deepEqual(body.engine, { type: 'avatar_iv' });
       assert.equal(body.resolution, '720p');
       assert.match(opts.headers['Idempotency-Key'], /^heygen_[a-z0-9-]+$/i);
       return mockResponse({ data: { video_id: 'video_confirmed_123' } });
