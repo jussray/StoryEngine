@@ -1,5 +1,6 @@
 import {createPublicSignupHandlers, SIGNUP_PAGE, SIGNUP_START, SIGNUP_CONFIRM, SIGNUP_UNAVAILABLE, SIGNUP_COOKIE, SIGNUP_TTL_SECONDS} from '../lib/publicAccountSignup.js';
 import { authenticatePublicAccountPassword, resolvePublicAuthTarget } from '../lib/publicAccountIdentity.js';
+import {createPublicAccountThrottle} from '../lib/publicAccountThrottle.js';
 import { json } from '../lib/miniRouter.js';
 import {
   authSnapshot,
@@ -53,8 +54,7 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
   router.post(SIGNUP_START, signup.start);
   router.get(SIGNUP_CONFIRM, signup.confirm);
   router.get(SIGNUP_UNAVAILABLE, signup.unavailable);
-  let windowStart = 0;
-  let attempts = 0;
+  const allowAttempt=createPublicAccountThrottle();
 
   router.post(LOCAL_LOGIN, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -73,9 +73,7 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
       return json(res, 403, {error: localPreview ? 'local_account_preview_only' : 'public_account_origin_forbidden'});
     }
     if (!resolvePublicAuthTarget()) return json(res, 503, {error:'public_account_auth_not_configured'});
-    const now = Date.now();
-    if (now - windowStart >= 60_000) { windowStart = now; attempts = 0; }
-    if (++attempts > 12) return json(res, 429, {error:'too_many_attempts'});
+    if (!allowAttempt(req.body?.email)) return json(res,429,{error:'too_many_attempts'});
     try {
       const identity = await authenticate(req.body?.email, req.body?.password);
       if (!identity) return json(res, 401, {error:'invalid_sign_in'});
