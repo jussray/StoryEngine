@@ -415,3 +415,44 @@ test('a continuity version change requires explicit rebuild even while the sourc
     assert.notEqual(rebuilt.blueprint.seed_gate.ooda_decision.decision_id, originalGate.ooda_decision.decision_id);
   } finally { db.close(); }
 });
+
+
+test('resolved incident history cannot resurrect an old conversion approval without rebuild', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const original = buildStoryBlueprint(db, workspaceId);
+    const originalGate = original.blueprint.seed_gate;
+    assert.equal(original.validation.passed, true);
+    assert.match(originalGate.ooda_decision.evidence_fingerprint, /^sha256:/);
+
+    db.prepare(`
+      INSERT INTO lindymode_incidents (incident_id, correlation_id, workspace_id, event_type,
+        severity, status, reason, drift_score, details_json, created_at)
+      VALUES ('incident-resurrection', 'seed-resurrection', ?, 'lindymode.continuity_conflict',
+        'sev2', 'active', 'Temporary continuity conflict', 0.4, '{}', ?)
+    `).run(workspaceId, Date.now());
+
+    assert.equal(getBlueprintContinuationOptions(db, workspaceId).seed_gate.status, 'requires_revalidation');
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+
+    db.prepare(`
+      UPDATE lindymode_incidents
+      SET status='resolved', recovery_action='author_fix_validated', resolved_at=?
+      WHERE incident_id='incident-resurrection'
+    `).run(Date.now());
+
+    const stillStale = getBlueprintContinuationOptions(db, workspaceId);
+    assert.equal(stillStale.seed_gate.status, 'requires_revalidation');
+    assert.deepEqual(stillStale.options, []);
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+
+    const rebuilt = buildStoryBlueprint(db, workspaceId);
+    assert.equal(rebuilt.validation.passed, true);
+    assert.equal(rebuilt.blueprint.seed_gate.ooda_decision.action, 'NORMAL');
+    assert.notEqual(
+      rebuilt.blueprint.seed_gate.ooda_decision.evidence_fingerprint,
+      originalGate.ooda_decision.evidence_fingerprint
+    );
+  } finally { db.close(); }
+});
