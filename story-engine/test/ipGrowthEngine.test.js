@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 
 import * as Story from '../models/storyModel.js';
 import * as Chapter from '../models/chapterModel.js';
+import { upsertState } from '../models/lindymodeModel.js';
 import { upsertCreativeProfile } from '../lib/creativeProfile.js';
 import { evaluateIpGrowth, getLatestIpGrowth, listIpGrowthActions, startIpExpansion } from '../lib/ipGrowthEngine.js';
 
@@ -45,6 +46,7 @@ function createBook(db) {
     content: 'Cloud let soft rain fall. The flowers lifted their faces. Cloud smiled at the garden.',
     position: 1
   });
+  upsertState(db, workspaceId, { summary: 'Cloud helps the garden.', pov: 'third_person', arc_stage: 'resolution', token_budget: 4000 });
   return workspaceId;
 }
 
