@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 
 import * as Story from '../models/storyModel.js';
 import * as Chapter from '../models/chapterModel.js';
+import { upsertState } from '../models/lindymodeModel.js';
 import { upsertCreativeProfile } from '../lib/creativeProfile.js';
 import { buildProductionPack } from '../lib/ipStudio.js';
 import { buildCampaignPack, CAMPAIGN_PLATFORMS } from '../lib/campaignStudio.js';
@@ -31,6 +32,7 @@ function dbWithBook() {
   });
   Chapter.create(db, workspaceId, { title: 'Cloud Hides', content: 'Cloud hid while the flowers waited for rain.', position: 0 });
   Chapter.create(db, workspaceId, { title: 'Cloud Helps', content: 'Cloud rained and the garden grew.', position: 1 });
+  upsertState(db, workspaceId, { summary: 'Cloud helps the garden.', pov: 'third_person', arc_stage: 'resolution', token_budget: 4000 });
   return { db, workspaceId };
 }
 
