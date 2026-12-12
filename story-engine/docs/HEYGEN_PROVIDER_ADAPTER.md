@@ -36,13 +36,16 @@ POST https://api.heygen.com/v3/videos
 GET https://api.heygen.com/v3/videos/{video_id}
 
 This uses HeyGen v3 avatar+voice text input, 720p and the approved shot aspect ratio.
-The request now fixes `"engine":{"type":"avatar_iv"}` on the server rather
-than relying on an implicit provider default. HeyGen's December 9, 2026
-developer notice announces that omitted-engine v3 requests will default
-to Avatar 6 on January 1, 2027. Explicit Avatar IV preserves the current
-rendering lane; callers cannot override the engine via request JSON.
-An avatar look must independently support Avatar IV before an administrator
-consents to a credit-consuming render. Newer engines require a separately
+The request fixes `"engine":{"type":"avatar_iv"}` on the server rather
+than relying on an implicit provider default. Current HeyGen surfaces do
+not present one stable omitted-engine story: public model/API guidance
+describes Avatar IV as a default, while HeyGen's official CLI guidance says
+an avatar/image request with no engine renders on Avatar 6 Turbo and shows
+`{"engine":{"type":"avatar_iv"}` as the explicit override. Pinning Avatar IV
+therefore preserves StoryEngine's reviewed rendering lane across provider
+default drift; callers cannot override the engine via request JSON.
+An avatar look must independently report Avatar IV support before an
+administrator consents to a credit-consuming render. Newer engines require a separately
 reviewed, explicitly approved source change. Existing reserved attempts
 whose historical request hashes lack the engine field must be reconciled,
 not resubmitted or rehashed automatically. The fixed, persisted attempt ID is sent as HeyGen's Idempotency-Key. This provides additional provider-side protection within its documented 24-hour window. Arbitrary provider URLs are rejected
