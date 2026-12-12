@@ -34,7 +34,7 @@ function fixture(t,{env=enabled,startStatus=200,startBody={user:{}},confirmed=tr
       assert.equal(opts.method,'POST');
       assert.equal(url.searchParams.get('redirect_to'),origin+SIGNUP_CONFIRM);
       const body=JSON.parse(opts.body);
-      assert.equal(body.email,input.email);
+      assert.ok([input.email,'other@example.test'].includes(body.email));
       assert.equal(body.password,input.password);
       assert.equal(body.code_challenge_method,'s256');
       lastChallenge=body.code_challenge;
@@ -113,6 +113,13 @@ test('valid start and duplicate-shaped rejection give the same public response a
     assert.equal(cookie.includes('Domain='),false);
     assert.equal(cookie.includes('l99_session'),false);
   }
+});
+
+test('signup attempts against one email must not block a different creator',async t=>{
+  const f=fixture(t);
+  for(let attempt=0;attempt<12;attempt++)assert.equal((await f.start()).status,202,'attempt '+attempt);
+  assert.equal((await f.start()).status,429);
+  assert.equal((await f.start(startHeaders,{...input,email:'other@example.test'})).status,202);
 });
 
 test('misconfigured immediate provider session or transport failure never exposes identity or leaves an open handle',async t=>{
