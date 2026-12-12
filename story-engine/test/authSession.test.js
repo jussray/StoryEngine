@@ -165,8 +165,8 @@ test('local account login is opt-in, origin-bound, and mints only a short opaque
   const env = {
     NODE_ENV: 'test',
     STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW: 'true',
-    STORYENGINE_SUPABASE_PROJECT_REF: 'tarnmxcjpvaxapnjnesf',
-    SUPABASE_URL: 'https://tarnmxcjpvaxapnjnesf.supabase.co',
+    STORYENGINE_SUPABASE_PROJECT_REF: 'iuxworqsqnyilbxrfctv',
+    SUPABASE_URL: 'https://iuxworqsqnyilbxrfctv.supabase.co',
     STORYENGINE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test'
   };
   const prior = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
