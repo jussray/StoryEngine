@@ -1,18 +1,18 @@
 # L99 MCP stack
 
-Last reviewed: 2026-09-20
+Last reviewed: 2026-12-12
 
-L99 / StoryEngine is a public runtime and operations framework with Python services, CI promotion gates, event artifacts, browser dashboards, and a bounded Supabase inspection path. Its default MCP stack supports repository evidence, current implementation documentation, isolated dashboard verification, and project-scoped read-only inspection of the Supabase project currently linked to this repository by the GitHub Supabase integration.
+L99 / StoryEngine is a public runtime and operations framework with Python services, CI promotion gates, event artifacts, browser dashboards, and a bounded Supabase inspection path. Its default MCP stack supports repository evidence, current implementation documentation, isolated dashboard verification, and project-scoped read-only inspection of the authorized hosted StoryEngine Supabase project.
 
 ## Supabase fingerprint
 
 - Repository: `jussray/StoryEngine`
-- GitHub-linked Supabase project ref observed on the current PR check: `tarnmxcjpvaxapnjnesf`
-- Project URL: `https://tarnmxcjpvaxapnjnesf.supabase.co`
-- GitHub evidence: the exact-head `Supabase Preview` check links to that project and reports that the PR branch is not associated with a Supabase Branch.
+- Authorized hosted StoryEngine project ref: `iuxworqsqnyilbxrfctv`
+- Project URL: `https://iuxworqsqnyilbxrfctv.supabase.co`
+- Provider evidence: authenticated Jussco Supabase readback reports this project `ACTIVE_HEALTHY`; its migration ledger includes the repository's `20260920215500_storyengine_content_plane` migration.
 - MCP authority: read-only `database,docs` inspection only.
-- Runtime authority: **not established by the GitHub linkage alone**.
-- Provider readback limitation: the Supabase account connected to this repair session does not currently expose this project, so live schema/data inspection remains blocked and must not be inferred from repository configuration.
+- Runtime authority: **not established by Supabase project identity alone**.
+- Provider readback: live StoryEngine tables and migrations are inspectable, but the Supabase `main` branch currently reports `MIGRATIONS_FAILED`; public auth and runtime cutover therefore remain blocked pending separate provider and production proof.
 
 Production reality remains separate: the canonical Railway `story-engine` service is sourced from `jussray/StoryEngine` `main`, mounts persistent `/data`, and currently exposes no `SUPABASE_URL` or `SUPABASE_SERVICE_ROLE_KEY` variable. Until exact production configuration plus schema/migration readback proves otherwise, Railway/local persistent storage remains runtime truth and Supabase remains an inspection/integration candidate rather than production persistence authority.
 
@@ -21,7 +21,7 @@ Production reality remains separate: the canonical Railway `story-engine` servic
 | Server | Purpose | Boundary |
 | --- | --- | --- |
 | `github` | Repository, pull requests, Actions, code scanning, and secret scanning | Selected toolsets; lockdown enabled while public |
-| `supabase` | Inspect the Supabase project linked to StoryEngine by the current GitHub integration | Exact project `tarnmxcjpvaxapnjnesf`; HTTP MCP; `read_only=true`; only `database,docs`; no committed token; live access must still be proven |
+| `supabase` | Inspect the authorized hosted StoryEngine Supabase project | Exact project `iuxworqsqnyilbxrfctv`; HTTP MCP; `read_only=true`; only `database,docs`; no committed token; observations do not grant runtime or migration authority |
 | `context7` | Current documentation for Python libraries, schemas, browser APIs, test tools, and future reviewed dependencies | Documentation only; no tenant, user, cache payload, proprietary story, or credential data |
 | `playwright` | Verify dashboards, live-feed rendering, filters, and failure-state UX | Pinned package, isolated Chromium profile, synthetic event fixtures only |
 
@@ -51,7 +51,7 @@ Use GitHub MCP to inspect the L99 promotion gates, event bus, partition resolver
 ```
 
 ```text
-Use Supabase MCP only against project tarnmxcjpvaxapnjnesf in read-only mode to inspect the minimum schema or data needed for the named investigation. If the connected Supabase authority cannot access that project, report BLOCKED rather than substituting another project or inferring its schema. Do not mutate database state and do not treat database observations as runtime, deployment, or merge authority.
+Use Supabase MCP only against project iuxworqsqnyilbxrfctv in read-only mode to inspect the minimum schema or data needed for the named investigation. Treat branch migration status, production credentials and runtime cutover as separate gates; never substitute another project or infer authority from matching names alone. Do not mutate database state and do not treat database observations as runtime, deployment, or merge authority.
 ```
 
 ```text

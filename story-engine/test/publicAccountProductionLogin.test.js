@@ -7,7 +7,7 @@ import { configureSessionStore, requireAuth, requestContext, enforceWorkspaceAcc
 import authSessionRoutes, { isPublicAccountLogin, isPublicAccountFrontdoorRequest } from '../routes/authSession.js';
 
 const canonical = 'https://storyengine.jussco.company';
-const project = 'tarnmxcjpvaxapnjnesf';
+const project = 'iuxworqsqnyilbxrfctv';
 const config = {
   NODE_ENV:'production', STORYENGINE_PUBLIC_ACCOUNT_LOGIN:'enabled',
   STORYENGINE_SUPABASE_PROJECT_REF:project,

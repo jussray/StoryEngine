@@ -86,7 +86,7 @@ test('mobile entrance and account sign-in are readable without public navigation
 });
 
 test('enabled signup browser renders canonical form and sends email/password only (no live provider)', async ({page}) => {
-  const origin='https://storyengine.jussco.company', ref='tarnmxcjpvaxapnjnesf';
+  const origin='https://storyengine.jussco.company', ref='iuxworqsqnyilbxrfctv';
   const env={STORYENGINE_PUBLIC_ACCOUNT_SIGNUP:'enabled',STORYENGINE_PUBLIC_ACCOUNT_LOGIN:'enabled',
     STORYENGINE_SUPABASE_PROJECT_REF:ref,SUPABASE_URL:'https://'+ref+'.supabase.co',
     STORYENGINE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture'};
