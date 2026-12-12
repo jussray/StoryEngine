@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {normalizePublicAccountLoginEmail} from './publicAccountIdentity.js';
 
 // Bounded process-local defense in depth; Cloudflare's IP limiter remains the
 // authoritative outer edge throttle. Never retain a raw creator email here.
@@ -11,7 +12,7 @@ export function createPublicAccountThrottle({clock=Date.now}={}){
       attempts.clear();
       windowStartedAt=now;
     }
-    const normalized=typeof email==='string'?email.trim().toLowerCase():'';
+    const normalized=(normalizePublicAccountLoginEmail(email)??'').toLowerCase();
     const key=createHash('sha256').update(normalized).digest('hex');
     const count=attempts.get(key)??0;
     if(count>=12)return false;

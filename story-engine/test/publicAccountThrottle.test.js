@@ -30,5 +30,8 @@ test('malformed emails share one bounded anonymous lane',()=>{
   for(let attempt=0;attempt<12;attempt++)assert.equal(allow(null),true);
   assert.equal(allow(undefined),false);
   assert.equal(allow(''),false);
+  assert.equal(allow('not-an-address'),false);
+  assert.equal(allow('bad address@example.test'),false);
+  assert.equal(allow('x'.repeat(254)+'@example.test'),false);
   assert.equal(allow('valid@example.test'),true);
 });
