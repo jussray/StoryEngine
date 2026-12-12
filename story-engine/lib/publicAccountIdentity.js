@@ -47,11 +47,16 @@ export async function verifyPublicAccount(accessToken, {env = process.env, fetch
 
 // Server-only password exchange. Session issuance, request limits, and MFA are
 // separate route responsibilities; this adapter never returns provider tokens.
+export function normalizePublicAccountLoginEmail(email) {
+  if (typeof email !== 'string') return null;
+  const address = email.trim();
+  return address.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(address) ? address : null;
+}
+
 export async function authenticatePublicAccountPassword(email, password, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
   const target = resolvePublicAuthTarget(env);
-  if (!target || typeof email !== 'string' || typeof password !== 'string') return null;
-  const address = email.trim();
-  if (address.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(address) || !password || Buffer.byteLength(password, 'utf8') > 1024) return null;
+  const address = normalizePublicAccountLoginEmail(email);
+  if (!target || !address || typeof password !== 'string' || !password || Buffer.byteLength(password, 'utf8') > 1024) return null;
   try {
     const response = await fetchImpl(target.origin + '/auth/v1/token?grant_type=password', {
       method: 'POST',
