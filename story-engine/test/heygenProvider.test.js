@@ -43,7 +43,7 @@ function input(j = job()) {
 }
 
 function mockResponse(payload, status = 200) {
-  return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(payload) };
+  return Response.json(payload, { status });
 }
 
 test('HeyGen is disabled by default and never exposes an API key through readiness', async () => {
@@ -101,7 +101,7 @@ test('HeyGen submission requires validated preview, matching continuity, and val
   } finally { db.close(); }
 });
 
-test('submission persists evidence once, hashes request bytes, and cannot resubmit on duplicate request', async () => {
+test('submit pins approved engine even with caller overrides and never resubmits a duplicate', async () => {
   const db = new DatabaseSync(':memory:');
   const current = job();
   let count = 0;
@@ -111,17 +111,20 @@ test('submission persists evidence once, hashes request bytes, and cannot resubm
       assert.equal(url, 'https://api.heygen.com/v3/videos');
       assert.equal(opts.method, 'POST');
       assert.equal(opts.headers['x-api-key'], env.HEYGEN_API_KEY);
+      assert.equal(opts.redirect, 'error');
       const body = JSON.parse(opts.body);
       assert.equal(body.script, current.blueprint.shots[0].narration);
       assert.equal(body.aspect_ratio, '9:16');
       assert.equal(body.type, 'avatar');
+      // Pin the approved engine independent of provider-default ambiguity.
+      assert.deepEqual(body.engine, { type: 'avatar_iv' });
       assert.equal(body.resolution, '720p');
       assert.match(opts.headers['Idempotency-Key'], /^heygen_[a-z0-9-]+$/i);
       return mockResponse({ data: { video_id: 'video_confirmed_123' } });
     };
     const [first, duplicate] = await Promise.all([
-      submitHeygenShot(db, current, input(current), { env, fetchImpl: fakeFetch }),
-      submitHeygenShot(db, current, input(current), { env, fetchImpl: fakeFetch })
+      submitHeygenShot(db, current, { ...input(current), engine: { type: 'heygen-avatar-6' } }, { env, fetchImpl: fakeFetch }),
+      submitHeygenShot(db, current, { ...input(current), engine: { type: 'avatar_v' } }, { env, fetchImpl: fakeFetch })
     ]);
     assert.equal(count, 1);
     assert.equal(first.reused, false);
@@ -361,4 +364,33 @@ test('HeyGen POST route denies creator before database lookup or provider call',
   assert.equal(res.statusCode, 403);
   assert.equal(JSON.parse(res.body).error, 'forbidden');
   assert.equal(reads, 0);
+});
+
+test('over-limit receipt consumption stops and an ambiguous submit is never retried', async () => {
+  const db = new DatabaseSync(':memory:');
+  const current = job();
+  let cancelled = false;
+  let fetchCalls = 0;
+  let reads = 0;
+  const blocks = new TextEncoder().encode(' '.repeat(4096));
+  const provider = async () => {
+    fetchCalls += 1;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        if (++reads <= 12) controller.enqueue(blocks);
+        else controller.close();
+      },
+      cancel() { cancelled = true; }
+    }));
+  };
+  try {
+    const first = await submitHeygenShot(db, current, input(current), { env, fetchImpl: provider });
+    assert.equal(first.status, 'needs_reconcile');
+    assert.equal(cancelled, true);
+    assert.ok(reads < 12);
+    assert.equal(first.authority_granted, false);
+    const again = await submitHeygenShot(db, current, input(current), { env, fetchImpl: provider });
+    assert.equal(again.reused, true);
+    assert.equal(fetchCalls, 1);
+  } finally { db.close(); }
 });

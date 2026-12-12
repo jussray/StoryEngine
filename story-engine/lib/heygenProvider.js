@@ -6,6 +6,7 @@ import { createContinuityCookie } from './videoContinuity.js';
 const PROVIDER = 'heygen_avatar_v3';
 const BASE = 'https://api.heygen.com';
 const ID = /^[a-zA-Z0-9_-]{3,200}$/;
+const MAX_PROVIDER_RECEIPT_BYTES = 16384;
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 const value = x => String(x ?? '').trim();
 const problem = (code, message) => Object.assign(new Error(message), { code });
@@ -124,18 +125,35 @@ function requestFor(job, input, env) {
   }
   return {
     type: 'avatar', avatar_id: avatarId, voice_id: voiceId,
+    // Preserve current Avatar IV rendering when HeyGen changes the omitted-engine default.
+    // Do not trust a caller-supplied engine selection to alter approved provider spend.
+    engine: { type: 'avatar_iv' },
     script: narration, aspect_ratio: job.blueprint?.aspect_ratio || '16:9',
     resolution: '720p', output_format: 'mp4'
   };
 }
 
 async function parseResponse(response) {
-  const raw = await response.text();
-  if (Buffer.byteLength(raw, 'utf8') > 16384) {
-    throw problem('HEYGEN_RESPONSE_TOO_LARGE', 'Provider response exceeded size limit.');
+  if (!response.body) throw problem('HEYGEN_RESPONSE_INVALID', 'Provider response was not valid JSON.');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      size += chunk.byteLength;
+      if (size > MAX_PROVIDER_RECEIPT_BYTES) {
+        throw problem('HEYGEN_RESPONSE_TOO_LARGE', 'Provider response exceeded size limit.');
+      }
+      chunks.push(chunk);
+    }
+    try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size))); }
+    catch { throw problem('HEYGEN_RESPONSE_INVALID', 'Provider response was not valid JSON.'); }
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  try { return JSON.parse(raw); }
-  catch { throw problem('HEYGEN_RESPONSE_INVALID', 'Provider response was not valid JSON.'); }
 }
 
 function setStatus(db, attemptId, status, providerVideoId = null) {
@@ -201,6 +219,7 @@ export async function submitHeygenShot(db, job, input = {}, options = {}) {
   try {
     const response = await (options.fetchImpl || fetch)(BASE + '/v3/videos', {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'x-api-key': value(env.HEYGEN_API_KEY),
         'content-type': 'application/json',
@@ -241,6 +260,8 @@ export async function refreshHeygenShot(db, job, attemptId, options = {}) {
   try {
     const response = await (options.fetchImpl || fetch)(
       BASE + '/v3/videos/' + encodeURIComponent(current.provider_video_id), {
+        method: 'GET',
+        redirect: 'error',
         headers: { 'x-api-key': value(env.HEYGEN_API_KEY) },
         signal: AbortSignal.timeout(20_000)
       });
