@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 
 import * as Story from '../models/storyModel.js';
 import * as Chapter from '../models/chapterModel.js';
+import { upsertState } from '../models/lindymodeModel.js';
 import { upsertCreativeProfile, creativeProfileContext } from '../lib/creativeProfile.js';
 import { buildStoryGenome, getStoryGenome } from '../lib/storyGenome.js';
 import {
@@ -27,7 +28,7 @@ function createDb() {
   return db;
 }
 
-function createValidatedBook(db) {
+function createValidatedBook(db, withState = true) {
   const workspaceId = Story.create(db, {
     title: 'The Little Cloud Garden',
     genre: 'educational',
@@ -52,6 +53,7 @@ function createValidatedBook(db) {
     content: 'Cloud let soft rain fall. The flowers lifted their faces. Cloud smiled at the garden.',
     position: 1
   });
+  if (withState) upsertState(db, workspaceId, { summary: 'Cloud helps the garden.', pov: 'third_person', arc_stage: 'resolution', token_budget: 4000 });
   return workspaceId;
 }
 
@@ -340,5 +342,50 @@ test('editing a validated manuscript or preset invalidates new conversions witho
     assert.equal(getBlueprintContinuationOptions(db, workspaceId).seed_gate.status, 'requires_revalidation');
     assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
     assert.equal(listBlueprintConversions(db, initial.blueprint_id).length, 1);
+  } finally { db.close(); }
+});
+
+
+test('OODA does not clear a source requiring intervention or recovery, even after an earlier pass', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const first = buildStoryBlueprint(db, workspaceId);
+    assert.equal(first.blueprint.seed_gate.ooda_decision.action, 'NORMAL');
+    assert.equal(first.validation.passed, true);
+    const add = db.prepare(`
+      INSERT INTO lindymode_incidents (incident_id, correlation_id, workspace_id, event_type,
+        severity, status, reason, drift_score, details_json, created_at)
+      VALUES (?, 'seed-regression', ?, 'lindymode.continuity_conflict', 'sev2', 'active', ?, 0.5, '{}', ?)
+    `);
+    add.run('incident-one', workspaceId, 'Continuity conflict one', Date.now());
+    assert.equal(getBlueprintContinuationOptions(db, workspaceId).seed_gate.status, 'requires_revalidation');
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+    const intervention = buildStoryBlueprint(db, workspaceId).blueprint.seed_gate;
+    assert.equal(intervention.ooda_decision.action, 'INTERVENE');
+    assert.equal(intervention.status, 'blocked_ooda');
+    assert.equal(intervention.redteam_seed_check.status, 'not_run');
+    add.run('incident-two', workspaceId, 'Continuity conflict two', Date.now());
+    const recovery = buildStoryBlueprint(db, workspaceId).blueprint.seed_gate;
+    assert.equal(recovery.ooda_decision.action, 'RECOVER');
+    assert.equal(recovery.status, 'blocked_ooda');
+    assert.equal(recovery.redteam_seed_check.status, 'not_run');
+    assert.ok(recovery.ooda_decision.recovery_plan.length > 0);
+    assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
+    assert.equal(listBlueprintConversions(db, first.blueprint_id).length, 0);
+    db.prepare("UPDATE lindymode_incidents SET status='resolved' WHERE workspace_id=?").run(workspaceId);
+    assert.equal(buildStoryBlueprint(db, workspaceId).validation.passed, true);
+  } finally { db.close(); }
+});
+
+test('missing Lindymode state cannot authorize a conversion', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db, false);
+    const gate = buildStoryBlueprint(db, workspaceId).blueprint.seed_gate;
+    assert.equal(gate.status, 'blocked_ooda');
+    assert.equal(gate.ooda_decision.action, 'INTERVENE');
+    assert.equal(gate.redteam_seed_check.status, 'not_run');
+    assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
   } finally { db.close(); }
 });
