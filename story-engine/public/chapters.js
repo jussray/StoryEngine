@@ -109,12 +109,19 @@ async function loadWorkspace() {
   }
 }
 
+let latestHealthRequest = 0;
+
 async function loadHealth() {
+  const request = ++latestHealthRequest;
   const healthStatus = document.getElementById('healthStatus');
   healthStatus.textContent = 'Loading…';
   healthStatus.className = 'health-text-watch';
+  document.getElementById('activeDrift').textContent = '—';
+  document.getElementById('povStatus').textContent = 'Not set';
+  document.getElementById('stateVersion').textContent = '—';
   try {
     const health = await api(`/api/intents/continuity-health/${encodeURIComponent(workspace_id)}`);
+    if (request !== latestHealthRequest) return;
     const count = health.active_incident_count;
     const countKnown = Number.isInteger(count) && count >= 0;
     const version = health.state_version;
@@ -134,6 +141,7 @@ async function loadHealth() {
       healthStatus.textContent = 'Unknown';
     }
   } catch {
+    if (request !== latestHealthRequest) return;
     healthStatus.textContent = 'Unavailable';
     healthStatus.className = 'health-text-watch';
     document.getElementById('activeDrift').textContent = '—';
