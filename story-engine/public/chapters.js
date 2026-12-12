@@ -109,22 +109,39 @@ async function loadWorkspace() {
   }
 }
 
+let latestHealthRequest = 0;
+
 async function loadHealth() {
+  const request = ++latestHealthRequest;
   const healthStatus = document.getElementById('healthStatus');
   healthStatus.textContent = 'Loading…';
   healthStatus.className = 'health-text-watch';
+  document.getElementById('activeDrift').textContent = '—';
+  document.getElementById('povStatus').textContent = 'Not set';
+  document.getElementById('stateVersion').textContent = '—';
   try {
     const health = await api(`/api/intents/continuity-health/${encodeURIComponent(workspace_id)}`);
-    document.getElementById('activeDrift').textContent = String(Number(health.active_incident_count || 0));
+    if (request !== latestHealthRequest) return;
+    const count = health.active_incident_count;
+    const countKnown = Number.isInteger(count) && count >= 0;
+    const version = health.state_version;
+    const observed = health.evidence_observed === true && Number.isInteger(version) && version > 0;
+    document.getElementById('activeDrift').textContent = countKnown ? String(count) : '—';
     document.getElementById('povStatus').textContent = health.pov ? String(health.pov).replaceAll('_', ' ') : 'Not set';
-    document.getElementById('stateVersion').textContent = health.state_version ? `v${health.state_version}` : '—';
-    healthStatus.textContent = health.label || 'Unknown';
-    healthStatus.className = health.status === 'critical'
-      ? 'health-text-critical'
-      : health.safe_to_render_green
-        ? 'health-text-good'
-        : 'health-text-watch';
+    document.getElementById('stateVersion').textContent = observed ? `v${version}` : '—';
+    if (health.status === 'critical' || health.highest_severity === 'sev3') {
+      healthStatus.textContent = 'Critical';
+      healthStatus.className = 'health-text-critical';
+    } else if (health.status === 'needs_review' || (countKnown && count > 0) || ['sev2', 'watch'].includes(health.highest_severity)) {
+      healthStatus.textContent = 'Needs review';
+    } else if (health.status === 'healthy' && health.safe_to_render_green === true && observed && countKnown && count === 0 && health.highest_severity === null) {
+      healthStatus.textContent = 'Healthy';
+      healthStatus.className = 'health-text-good';
+    } else {
+      healthStatus.textContent = 'Unknown';
+    }
   } catch {
+    if (request !== latestHealthRequest) return;
     healthStatus.textContent = 'Unavailable';
     healthStatus.className = 'health-text-watch';
     document.getElementById('activeDrift').textContent = '—';
