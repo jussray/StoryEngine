@@ -134,7 +134,7 @@ async function loadHealth() {
       healthStatus.className = 'health-text-critical';
     } else if (health.status === 'needs_review' || (countKnown && count > 0) || ['sev2', 'watch'].includes(health.highest_severity)) {
       healthStatus.textContent = 'Needs review';
-    } else if (health.status === 'healthy' && health.safe_to_render_green === true && observed && countKnown && count === 0 && health.highest_severity == null) {
+    } else if (health.status === 'healthy' && health.safe_to_render_green === true && observed && countKnown && count === 0 && health.highest_severity === null) {
       healthStatus.textContent = 'Healthy';
       healthStatus.className = 'health-text-good';
     } else {

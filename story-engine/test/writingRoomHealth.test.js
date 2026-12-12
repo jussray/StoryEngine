@@ -42,7 +42,8 @@ for (const [name, result, label, style] of [
     evidence_observed: true,
     safe_to_render_green: true,
     state_version: 1,
-    active_incident_count: 0
+    active_incident_count: 0,
+    highest_severity: null
   }, 'Healthy', 'health-text-good'],
   ['review incident', {
     status: 'needs_review',
@@ -77,6 +78,7 @@ for (const [name, response, label, style] of [
   ['missing state version', { status: 'healthy', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, active_incident_count: 0 }, 'Unknown', 'health-text-watch'],
   ['review state with contradictory green flag', { status: 'needs_review', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, state_version: 1, active_incident_count: 1 }, 'Needs review', 'health-text-watch'],
   ['critical severity outranks healthy claim', { status: 'healthy', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, state_version: 1, active_incident_count: 1, highest_severity: 'sev3' }, 'Critical', 'health-text-critical'],
+  ['missing severity is not confirmed absence of incidents', { status: 'healthy', evidence_observed: true, safe_to_render_green: true, state_version: 1, active_incident_count: 0 }, 'Unknown', 'health-text-watch'],
   ['missing incident count is not clean evidence', { status: 'healthy', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, state_version: 1 }, 'Unknown', 'health-text-watch']
 ]) {
   test(name, async () => {
@@ -86,7 +88,7 @@ for (const [name, response, label, style] of [
   });
 }
 
-const evaluated = {status: 'healthy', safe_to_render_green: true, evidence_observed: true, state_version: 3, active_incident_count: 0, pov: 'first_person'};
+const evaluated = {status: 'healthy', safe_to_render_green: true, evidence_observed: true, state_version: 3, active_incident_count: 0, highest_severity: null, pov: 'first_person'};
 
 function pendingHealthRequests() {
   const elements = new Map();
