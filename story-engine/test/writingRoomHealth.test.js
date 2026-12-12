@@ -70,3 +70,17 @@ for (const [name, result, label, style] of [
     assert.equal(rendered.className, style);
   });
 }
+
+for (const [name, response, label, style] of [
+  ['unobserved green flag', { status: 'healthy', label: 'Healthy', evidence_observed: false, safe_to_render_green: true, state_version: 0, active_incident_count: 0 }, 'Unknown', 'health-text-watch'],
+  ['missing state version', { status: 'healthy', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, active_incident_count: 0 }, 'Unknown', 'health-text-watch'],
+  ['review state with contradictory green flag', { status: 'needs_review', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, state_version: 1, active_incident_count: 1 }, 'Needs review', 'health-text-watch'],
+  ['critical severity outranks healthy claim', { status: 'healthy', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, state_version: 1, active_incident_count: 1, highest_severity: 'sev3' }, 'Critical', 'health-text-critical'],
+  ['missing incident count is not clean evidence', { status: 'healthy', label: 'Healthy', evidence_observed: true, safe_to_render_green: true, state_version: 1 }, 'Unknown', 'health-text-watch']
+]) {
+  test(name, async () => {
+    const rendered = await run(response);
+    assert.equal(rendered.textContent, label);
+    assert.equal(rendered.className, style);
+  });
+}
