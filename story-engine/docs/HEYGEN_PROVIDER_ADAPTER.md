@@ -1,6 +1,6 @@
 # HeyGen avatar-video fallback — source contract (v1)
 
-**Status:** Feature-branch implementation; NOT deployed and NOT provider-verified.
+**Status:** Adapter is present in the source tree; paid submissions remain default-disabled in code, and live HeyGen acceptance is NOT verified here.
 The LEEVIZE self-hosted/open-weight render lane remains primary.
 The fallback supports ONE speaking-avatar shot per request, not general text-to-video.
 
@@ -35,8 +35,21 @@ The fixed provider API endpoints (verified against HeyGen documentation on Octob
 POST https://api.heygen.com/v3/videos
 GET https://api.heygen.com/v3/videos/{video_id}
 
-This uses HeyGen v3 avatar+voice text input, 720p and the approved shot aspect ratio. The fixed, persisted attempt ID is sent as HeyGen's Idempotency-Key. This provides additional provider-side protection within its documented 24-hour window. Arbitrary provider URLs are rejected
-because the API origin is fixed in the adapter.
+This uses HeyGen v3 avatar+voice text input, 720p and the approved shot aspect ratio.
+The request fixes `"engine":{"type":"avatar_iv"}` on the server rather
+than relying on an implicit provider default. Current HeyGen surfaces do
+not present one stable omitted-engine story: public model/API guidance
+describes Avatar IV as a default, while HeyGen's official CLI guidance says
+an avatar/image request with no engine renders on Avatar 6 Turbo and shows
+`{"engine":{"type":"avatar_iv"}` as the explicit override. Pinning Avatar IV
+therefore preserves StoryEngine's reviewed rendering lane across provider
+default drift; callers cannot override the engine via request JSON.
+An avatar look must independently report Avatar IV support before an
+administrator consents to a credit-consuming render. Newer engines require a separately
+reviewed, explicitly approved source change. Existing reserved attempts
+whose historical request hashes lack the engine field must be reconciled,
+not resubmitted or rehashed automatically. The fixed, persisted attempt ID is sent as HeyGen's Idempotency-Key. This provides additional provider-side protection within its documented 24-hour window. Arbitrary provider URLs are rejected
+because the API origin is fixed in the adapter. Provider redirects are refused and response bodies are capped at 16 KiB before parsing. An unreadable submit receipt requires reconciliation; it does not allow a retry.
 
 ## Cost, consent and provider uncertainty
 

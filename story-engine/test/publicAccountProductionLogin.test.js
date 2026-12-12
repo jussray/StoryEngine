@@ -117,6 +117,14 @@ test('public account login stays disabled until explicitly enabled, then uses ve
     }
     assert.equal((await dispatch(router,'GET','/api/private?workspace_id=not-owned',{cookie:cookie(a)})).status,403);
 
+    // Login attempts for one address must never throttle unrelated accounts.
+    for(let attempt=0;attempt<12;attempt++){
+      const denied=await dispatch(router,'POST',path,headers,{email:'target@example.test',password:'invalid'});
+      assert.equal(denied.status,401,'target attempt '+attempt);
+    }
+    assert.equal((await dispatch(router,'POST',path,headers,{email:'target@example.test',password:'invalid'})).status,429);
+    assert.equal((await dispatch(router,'POST',path,headers,{email:'unrelated@example.test',password:'invalid'})).status,401);
+
     delete process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN;
     assert.equal((await dispatch(router,'GET','/api/auth/me',{cookie:cookie(a)})).status,401);
     assert.equal((await dispatch(router,'GET','/api/auth/me',{cookie:cookie(b)})).status,401);

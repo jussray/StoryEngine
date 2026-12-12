@@ -1,4 +1,5 @@
 import {randomBytes} from 'node:crypto';
+import {createPublicAccountThrottle} from './publicAccountThrottle.js';
 import {json} from './miniRouter.js';
 import {createPublicAccountFlowStore} from './publicAccountFlowStore.js';
 import {preparePublicAccountEmailRequest, resolvePublicAuthTarget} from './publicAccountIdentity.js';
@@ -87,8 +88,7 @@ export function createPublicSignupHandlers({db, env = process.env, fetchImpl = g
   clock = Date.now, writeBrowserToken} = {}) {
   let flowStore;
   const store = () => flowStore ??= createPublicAccountFlowStore(db, {clock, ttlMs: SIGNUP_TTL_SECONDS * 1000});
-  let windowStart = 0;
-  let attempts = 0;
+  const allowAttempt=createPublicAccountThrottle({clock});
   return {
     page(req,res) {
       if (!isPublicSignupHost(req,env)) {
@@ -110,9 +110,7 @@ export function createPublicSignupHandlers({db, env = process.env, fetchImpl = g
         return json(res,400,{error:'invalid_signup_input'});
       const transport = preparePublicAccountEmailRequest('signup',input,{env});
       if (!transport) return json(res,400,{error:'invalid_signup_input'});
-      const now = clock();
-      if (now - windowStart >= 60_000) {windowStart = now; attempts = 0;}
-      if (++attempts > 12) return json(res,429,{error:'too_many_attempts'});
+      if (!allowAttempt(input.email)) return json(res,429,{error:'too_many_attempts'});
       let handle;
       try {
         handle = store().begin('signup', transport.verifier);
