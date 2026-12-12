@@ -130,11 +130,19 @@ function validateLindymodeSeed(profile, chapters) {
   };
 }
 
+// Conversion is a separate authority boundary: WATCH is not READY.
+function oodaAllowsSeedConversion(decision) {
+  return decision?.action === 'NORMAL' && decision?.readiness === 'READY' &&
+    Number.isInteger(decision?.evidence?.state_version) && decision.evidence.state_version > 0;
+}
+
 function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
   if (!lindymodeValidation.passed) return { stage: 'ooda_decision', status: 'not_run', passed: false, decision_id: null, action: null, readiness: null, confidence_score: null, reasons: [], blockers: [], reason: 'lindymode_seed_validation_failed' };
   const decision = persistDecision(db, evaluateWorkspace(db, workspaceId));
   const blockers = [];
-  if (decision.action === 'BLOCK') blockers.push('ooda_blocked_source_seed');
+  if (!oodaAllowsSeedConversion(decision)) {
+    blockers.push(decision.action === 'BLOCK' ? 'ooda_blocked_source_seed' : 'ooda_source_requires_review');
+  }
   return {
     stage: 'ooda_decision',
     status: blockers.length ? 'blocked' : 'completed',
@@ -144,6 +152,8 @@ function runOodaSeedDecision(db, workspaceId, lindymodeValidation) {
     readiness: decision.readiness,
     confidence_score: decision.confidence_score,
     reasons: decision.reasons,
+    recovery_plan: decision.recovery_plan || [],
+    state_version: decision.evidence?.state_version ?? null,
     blockers
   };
 }
@@ -223,6 +233,8 @@ function hydrateBlueprint(db, row) {
     return candidate?.status === 'conversion_ready' &&
       candidate.conversion_ready === true &&
       stages.every(stage => candidate[stage]?.status === 'completed' && candidate[stage]?.passed === true) &&
+      candidate.ooda_decision.action === 'NORMAL' && candidate.ooda_decision.readiness === 'READY' &&
+      Number.isInteger(candidate.ooda_decision.state_version) && candidate.ooda_decision.state_version > 0 &&
       typeof candidate.ooda_decision.decision_id === 'string' && candidate.ooda_decision.decision_id.length > 0 &&
       Number.isFinite(candidate.redteam_seed_check.challenged_at) && candidate.redteam_seed_check.challenged_at > 0;
   }
@@ -233,7 +245,13 @@ function hydrateBlueprint(db, row) {
     Chapter.list(db, row.source_workspace_id), creativeProfileContext(db, row.source_workspace_id)) : null;
   const sourceMatches = currentHash !== null && gate?.source_hash === currentHash &&
     recordedGate?.source_hash === currentHash;
-  if (claimsReady && !(sourceMatches && validation.passed === true && hasCompletePhaseEvidence(gate) &&
+  // A prior pass cannot authorize a later conversion if operational evidence has changed.
+  // Re-evaluate without persisting a new decision or modifying the historical receipt.
+  const currentDecision = claimsReady && sourceMatches ? evaluateWorkspace(db, row.source_workspace_id) : null;
+  const currentOodaMatches = oodaAllowsSeedConversion(currentDecision) &&
+    gate?.ooda_decision?.state_version === currentDecision.evidence.state_version &&
+    recordedGate?.ooda_decision?.state_version === currentDecision.evidence.state_version;
+  if (claimsReady && !(sourceMatches && currentOodaMatches && validation.passed === true && hasCompletePhaseEvidence(gate) &&
       hasCompletePhaseEvidence(recordedGate) &&
       gate.ooda_decision.decision_id === recordedGate.ooda_decision.decision_id &&
       gate.redteam_seed_check.challenged_at === recordedGate.redteam_seed_check.challenged_at)) {
@@ -244,9 +262,11 @@ function hydrateBlueprint(db, row) {
         proof: { ...blueprint.proof, validated_seed_source: false } },
       validation: { ...validation, passed: false, status: 'requires_revalidation', seed_gate: blockedGate,
         findings: [...(Array.isArray(validation.findings) ? validation.findings : []), {
-          severity: 'critical', code: sourceMatches ? 'seed_phase_evidence_missing_or_inconsistent' : 'seed_source_revision_changed_or_unbound',
-          message: sourceMatches ? 'Rebuild the seed to obtain consistent Lindymode, OODA and Redteam phase receipts.' :
-            'Rebuild the seed to validate the current manuscript and Creative Profile.'
+          severity: 'critical', code: !sourceMatches ? 'seed_source_revision_changed_or_unbound' :
+            !currentOodaMatches ? 'seed_ooda_revalidation_required' : 'seed_phase_evidence_missing_or_inconsistent',
+          message: !sourceMatches ? 'Rebuild the seed to validate the current manuscript and Creative Profile.' :
+            !currentOodaMatches ? 'Resolve current OODA findings or changed continuity state, then rebuild the seed.' :
+            'Rebuild the seed to obtain consistent Lindymode, OODA and Redteam phase receipts.'
         }] }
     };
   }
