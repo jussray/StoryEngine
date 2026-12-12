@@ -49,7 +49,7 @@ administrator consents to a credit-consuming render. Newer engines require a sep
 reviewed, explicitly approved source change. Existing reserved attempts
 whose historical request hashes lack the engine field must be reconciled,
 not resubmitted or rehashed automatically. The fixed, persisted attempt ID is sent as HeyGen's Idempotency-Key. This provides additional provider-side protection within its documented 24-hour window. Arbitrary provider URLs are rejected
-because the API origin is fixed in the adapter.
+because the API origin is fixed in the adapter. Provider redirects are refused and response bodies are capped at 16 KiB before parsing. An unreadable submit receipt requires reconciliation; it does not allow a retry.
 
 ## Cost, consent and provider uncertainty
 

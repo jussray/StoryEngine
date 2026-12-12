@@ -43,7 +43,7 @@ function input(j = job()) {
 }
 
 function mockResponse(payload, status = 200) {
-  return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(payload) };
+  return Response.json(payload, { status });
 }
 
 test('HeyGen is disabled by default and never exposes an API key through readiness', async () => {
@@ -111,11 +111,12 @@ test('submit pins approved engine even with caller overrides and never resubmits
       assert.equal(url, 'https://api.heygen.com/v3/videos');
       assert.equal(opts.method, 'POST');
       assert.equal(opts.headers['x-api-key'], env.HEYGEN_API_KEY);
+      assert.equal(opts.redirect, 'error');
       const body = JSON.parse(opts.body);
       assert.equal(body.script, current.blueprint.shots[0].narration);
       assert.equal(body.aspect_ratio, '9:16');
       assert.equal(body.type, 'avatar');
-      // HeyGen changes the implicit default on 2027-01-01; pin legacy rendering.
+      // Pin the approved engine independent of provider-default ambiguity.
       assert.deepEqual(body.engine, { type: 'avatar_iv' });
       assert.equal(body.resolution, '720p');
       assert.match(opts.headers['Idempotency-Key'], /^heygen_[a-z0-9-]+$/i);
@@ -363,4 +364,33 @@ test('HeyGen POST route denies creator before database lookup or provider call',
   assert.equal(res.statusCode, 403);
   assert.equal(JSON.parse(res.body).error, 'forbidden');
   assert.equal(reads, 0);
+});
+
+test('over-limit receipt consumption stops and an ambiguous submit is never retried', async () => {
+  const db = new DatabaseSync(':memory:');
+  const current = job();
+  let cancelled = false;
+  let fetchCalls = 0;
+  let reads = 0;
+  const blocks = new TextEncoder().encode(' '.repeat(4096));
+  const provider = async () => {
+    fetchCalls += 1;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        if (++reads <= 12) controller.enqueue(blocks);
+        else controller.close();
+      },
+      cancel() { cancelled = true; }
+    }));
+  };
+  try {
+    const first = await submitHeygenShot(db, current, input(current), { env, fetchImpl: provider });
+    assert.equal(first.status, 'needs_reconcile');
+    assert.equal(cancelled, true);
+    assert.ok(reads < 12);
+    assert.equal(first.authority_granted, false);
+    const again = await submitHeygenShot(db, current, input(current), { env, fetchImpl: provider });
+    assert.equal(again.reused, true);
+    assert.equal(fetchCalls, 1);
+  } finally { db.close(); }
 });
