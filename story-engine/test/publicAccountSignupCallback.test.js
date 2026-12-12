@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createPublicAccountFlowStore } from '../lib/publicAccountFlowStore.js';
 import { confirmPublicAccountSignup } from '../lib/publicAccountSignupCallback.js';
 
-const ref = 'tarnmxcjpvaxapnjnesf';
+const ref = 'iuxworqsqnyilbxrfctv';
 const origin = `https://${ref}.supabase.co`;
 const env = { STORYENGINE_SUPABASE_PROJECT_REF: ref, SUPABASE_URL: origin, STORYENGINE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' };
 const code = '123e4567-e89b-42d3-a456-426614174001';
