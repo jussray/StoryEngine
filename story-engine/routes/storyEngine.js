@@ -27,6 +27,7 @@ import { log } from '../models/eventModel.js';
 import * as Story from '../models/storyModel.js';
 import { requireWorkspaceAccess } from '../lib/securityContext.js';
 import { canCreateWorkspace, workspaceCreationDenial } from '../lib/workspaceCreationAuthority.js';
+import { refreshProjectMemory } from '../lib/projectMemory.js';
 
 function cancelQueuedDispatch(db, dispatchId) {
   if (!dispatchId) return;
@@ -94,6 +95,8 @@ function applyAssistMode(db, run, requestedMode) {
     }
   });
 
+  const projectMemory = refreshProjectMemory(db, run.workspace_id, { reason: 'assist_authority_applied' });
+
   const roleState = {
     writer: { status: 'writer_active', current_stage: 'story_engine', active_agent: 'Human' },
     co_writer: { status: 'co_writer_ready', current_stage: 'story_engine', active_agent: 'Human + L99' },
@@ -104,7 +107,11 @@ function applyAssistMode(db, run, requestedMode) {
   return {
     ...run,
     ...roleState,
-    assist_profile: profile
+    assist_profile: profile,
+    project_memory: {
+      version: projectMemory.version,
+      memory_hash: projectMemory.memory_hash
+    }
   };
 }
 

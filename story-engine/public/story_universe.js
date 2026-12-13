@@ -22,6 +22,7 @@ const els = {
   lockedCount: document.getElementById('lockedCount'),
   pendingCount: document.getElementById('pendingCount'),
   entityCount: document.getElementById('entityCount'),
+  memoryVersion: document.getElementById('memoryVersion'),
   conflictCount: document.getElementById('conflictCount'),
   charactersCount: document.getElementById('charactersCount'),
   locationsCount: document.getElementById('locationsCount'),
@@ -121,6 +122,9 @@ function renderMemory(snapshot) {
     timeline: snapshot?.timeline?.length || 0
   };
   els.entityCount.textContent = String(Object.values(counts).reduce((sum, count) => sum + count, 0));
+  const projectMemory = snapshot?.project_memory || null;
+  els.memoryVersion.textContent = projectMemory?.version ? `v${projectMemory.version}` : '—';
+  els.memoryVersion.title = projectMemory?.memory_hash || 'No project-memory receipt yet';
   els.conflictCount.textContent = String((snapshot?.diffs || []).filter(diff => Number(diff.conflict) === 1 && Number(diff.resolved) === 0).length);
   els.charactersCount.textContent = String(counts.characters);
   els.locationsCount.textContent = String(counts.locations);

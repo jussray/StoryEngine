@@ -50,6 +50,10 @@ test('Chapter Builder creates a draft from planned architecture', () => {
   `).get(workspaceId);
 
   assert.equal(result.action, 'created');
+  assert.equal(result.memory.source_project.version, 1);
+  assert.equal(result.memory.project.version, 2);
+  assert.notEqual(result.memory.source_project.memory_hash, result.memory.project.memory_hash);
+  assert.equal(result.memory.context.project_memory.version, 1);
   assert.equal(result.chapter.position, 1);
   assert.equal(result.chapter.chapter_id, 'chapter-01');
   assert.match(result.chapter.content, /Target length: 900 words/);

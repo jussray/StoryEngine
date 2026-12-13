@@ -4,6 +4,7 @@ import { requireWorkspaceAccess } from '../lib/securityContext.js';
 import * as Story from '../models/storyModel.js';
 import { log } from '../models/eventModel.js';
 import { canCreateWorkspace, workspaceCreationDenial } from '../lib/workspaceCreationAuthority.js';
+import { refreshProjectMemory } from '../lib/projectMemory.js';
 
 export default function storyRoutes(router, db) {
   router.get('/api/stories', (req, res) => {
@@ -34,7 +35,14 @@ export default function storyRoutes(router, db) {
       role: req.auth?.role || 'creator'
     });
     log(db, { workspace_id, event_type: 'story_created', payload: { title, genre }, duration_ms: Date.now() - t0 });
-    json(res, 201, { workspace_id });
+    const projectMemory = refreshProjectMemory(db, workspace_id, { reason: 'story_created' });
+    json(res, 201, {
+      workspace_id,
+      project_memory: {
+        version: projectMemory.version,
+        memory_hash: projectMemory.memory_hash
+      }
+    });
   });
 
   router.put('/api/story/:workspace_id', (req, res) => {
@@ -43,6 +51,13 @@ export default function storyRoutes(router, db) {
     const t0 = Date.now();
     Story.update(db, workspace_id, req.body);
     log(db, { workspace_id, event_type: 'story_updated', duration_ms: Date.now() - t0 });
-    json(res, 200, { ok: true });
+    const projectMemory = refreshProjectMemory(db, workspace_id, { reason: 'story_updated' });
+    json(res, 200, {
+      ok: true,
+      project_memory: {
+        version: projectMemory.version,
+        memory_hash: projectMemory.memory_hash
+      }
+    });
   });
 }

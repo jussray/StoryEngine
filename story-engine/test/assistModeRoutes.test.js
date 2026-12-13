@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import assistModeRoutes from '../routes/assistMode.js';
+import * as Story from '../models/storyModel.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const schema = readFileSync(join(__dirname, '../db/schema.sql'), 'utf8');
@@ -77,4 +78,51 @@ test('administrator may mutate the operator assist default', () => {
   assert.equal(res.statusCode, 200);
   assert.equal(JSON.parse(res.body).default_assist_mode, 'director');
   db.close();
+});
+
+
+test('workspace Assist mutation returns and persists the new project-memory receipt', () => {
+  const db = createDb();
+  try {
+    const workspaceId = Story.create(db, {
+      title: 'Assist Memory',
+      genre: 'fantasy',
+      pitch: 'Authority changes become durable memory.',
+      tenant_id: 'tenant-assist',
+      actor_id: 'actor-assist',
+      role: 'creator'
+    });
+    const routes = captureRoutes(db);
+    const req = {
+      db,
+      auth: {
+        tenant_id: 'tenant-assist',
+        actor_id: 'actor-assist',
+        role: 'creator',
+        workspace_ids: [workspaceId]
+      },
+      request_id: 'assist-memory',
+      params: { workspace_id: workspaceId },
+      body: { assist_mode: 'co_writer' }
+    };
+    const res = responseRecorder();
+
+    routes.get('PUT /api/workspaces/:workspace_id/assist')(req, res);
+
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.assist_mode, 'co_writer');
+    assert.equal(body.project_memory.version, 1);
+    assert.match(body.project_memory.memory_hash, /^sha256:/);
+
+    const row = db.prepare(
+      'SELECT version, reason, memory_hash, snapshot_json FROM project_memory_versions WHERE workspace_id=? ORDER BY version DESC LIMIT 1'
+    ).get(workspaceId);
+    assert.equal(Number(row.version), 1);
+    assert.equal(row.reason, 'assist_authority_updated');
+    assert.equal(row.memory_hash, body.project_memory.memory_hash);
+    assert.equal(JSON.parse(row.snapshot_json).assist_authority.assist_mode, 'co_writer');
+  } finally {
+    db.close();
+  }
 });

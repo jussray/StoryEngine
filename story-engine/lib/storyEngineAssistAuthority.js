@@ -14,6 +14,7 @@ import {
   getStoryEngineRun
 } from './storyEngineOrchestrator.js';
 import { ensureRuntimeDispatchSchema } from './runtimeDispatcher.js';
+import { refreshProjectMemory } from './projectMemory.js';
 
 const LEGACY_MODE_MAP = Object.freeze({
   human_first: 'writer',
@@ -60,6 +61,7 @@ export async function startHumanLedStoryEngineRun(db, input = {}, resolvedMode =
     actor_id: input.actor_id,
     role: input.role || 'creator'
   });
+  refreshProjectMemory(db, workspaceId, { reason: 'assist_workspace_created' });
   const now = Date.now();
   const status = mode === 'writer' ? 'writer_active' : 'co_writer_ready';
   const activeAgent = mode === 'writer' ? 'Human' : 'Human + L99';
@@ -110,6 +112,7 @@ export async function startHumanLedStoryEngineRun(db, input = {}, resolvedMode =
   });
 
   const assistProfile = setWorkspaceAssist(db, workspaceId, { assist_mode: mode });
+  const projectMemory = refreshProjectMemory(db, workspaceId, { reason: 'assist_profile_initialized' });
   recordAssistContribution(db, {
     workspace_id: workspaceId,
     source: mode === 'writer' ? 'human' : 'shared',
@@ -130,5 +133,12 @@ export async function startHumanLedStoryEngineRun(db, input = {}, resolvedMode =
   });
 
   const run = await getStoryEngineRun(db, runId, { resume: false });
-  return { ...run, assist_profile: assistProfile };
+  return {
+    ...run,
+    assist_profile: assistProfile,
+    project_memory: {
+      version: projectMemory.version,
+      memory_hash: projectMemory.memory_hash
+    }
+  };
 }

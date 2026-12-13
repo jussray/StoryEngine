@@ -7,6 +7,7 @@ import { getGenomeContext, patchMemoryFromChapter } from '../lib/memoryEngine.js
 import { getWorkspaceAssist } from '../lib/assistMode.js';
 import { requireWorkspaceAccess } from '../lib/securityContext.js';
 import { evaluateProseQuality } from '../lib/proseQuality.js';
+import { refreshProjectMemory } from '../lib/projectMemory.js';
 
 function dispatchSummary(dispatch) {
   return dispatch ? {
@@ -100,6 +101,7 @@ export default function chapterRoutes(router, db) {
       duration_ms: Date.now() - startedAt
     });
 
+    const projectMemory = refreshProjectMemory(db, workspace_id, { reason: 'chapter_created' });
     const dispatch = enqueueChapterRuntimeIfAuthorized(db, workspace_id, 'chapter_created', Number(id));
     const queued = Boolean(dispatch);
     json(res, queued ? 202 : 201, {
@@ -111,7 +113,11 @@ export default function chapterRoutes(router, db) {
       memory: {
         patched: true,
         diff_count: memoryDiffs.length,
-        context: getGenomeContext(db, workspace_id)
+        context: getGenomeContext(db, workspace_id),
+        project: {
+          version: projectMemory.version,
+          memory_hash: projectMemory.memory_hash
+        }
       },
       lindymode: { queued, incidents: [] }
     });
@@ -148,6 +154,7 @@ export default function chapterRoutes(router, db) {
       duration_ms: Date.now() - startedAt
     });
 
+    const projectMemory = refreshProjectMemory(db, chapter.workspace_id, { reason: 'chapter_updated' });
     const dispatch = enqueueChapterRuntimeIfAuthorized(db, chapter.workspace_id, 'chapter_updated', id);
     const queued = Boolean(dispatch);
     json(res, queued ? 202 : 200, {
@@ -158,7 +165,11 @@ export default function chapterRoutes(router, db) {
       memory: {
         patched: true,
         diff_count: memoryDiffs.length,
-        context: getGenomeContext(db, chapter.workspace_id)
+        context: getGenomeContext(db, chapter.workspace_id),
+        project: {
+          version: projectMemory.version,
+          memory_hash: projectMemory.memory_hash
+        }
       },
       lindymode: { queued, incidents: [] }
     });

@@ -86,7 +86,12 @@ function hydrateEdge(row) {
 function versionFor(blueprint, priorVersion) {
   const unitCount = blueprint.beats?.length || 0;
   const characterCount = blueprint.characters?.length || 0;
-  const fingerprint = `${unitCount}.${characterCount}.${blueprint.proof?.audience_fit_score ?? 0}`;
+  const memoryHash = String(
+    blueprint.source_project_memory?.memory_hash ||
+    blueprint.seed_gate?.project_memory?.memory_hash ||
+    'memory-unbound'
+  ).replace(/^sha256:/, '').slice(0, 12);
+  const fingerprint = `${unitCount}.${characterCount}.${blueprint.proof?.audience_fit_score ?? 0}.${memoryHash}`;
   return priorVersion && priorVersion.endsWith(fingerprint) ? priorVersion : `seed:v${Date.now()}:${fingerprint}`;
 }
 
@@ -163,6 +168,7 @@ function buildSeedObject(blueprint, seedVersion, lineage) {
     blueprint_id: blueprint.blueprint_id,
     proof: blueprint.proof,
     seed_gate: blueprint.seed_gate,
+    project_memory: blueprint.source_project_memory || blueprint.seed_gate?.project_memory || null,
     creative_contract: {
       source_medium: blueprint.source_medium,
       audience: blueprint.audience,
@@ -171,6 +177,7 @@ function buildSeedObject(blueprint, seedVersion, lineage) {
       developmental_profile: blueprint.developmental_profile || null
     },
     memory_contract: {
+      source_receipt: 'project-memory version/hash is immutable lineage for this seed version',
       characters: 'all named characters become graph nodes',
       canon: 'all canon facts remain source-of-truth constraints',
       emotional_beats: 'source beats drive adaptations and marketing',

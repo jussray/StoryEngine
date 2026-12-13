@@ -52,6 +52,26 @@ function parseJson(value, fallback) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
 }
 
+function latestProjectMemoryReceipt(db, workspaceId) {
+  const exists = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_memory_versions' LIMIT 1"
+  ).get();
+  if (!exists) return null;
+  const row = db.prepare(`
+    SELECT version, memory_hash, reason, created_at
+    FROM project_memory_versions
+    WHERE workspace_id=?
+    ORDER BY version DESC
+    LIMIT 1
+  `).get(workspaceId);
+  return row ? {
+    version: Number(row.version),
+    memory_hash: row.memory_hash,
+    reason: row.reason,
+    created_at: Number(row.created_at)
+  } : null;
+}
+
 function normalizeJsonFields(input) {
   const output = { ...input };
   for (const key of ['traits', 'data_json']) {
@@ -204,6 +224,7 @@ export function patchMemoryFromChapter(db, workspaceId, chapterId, chapterText, 
 
 export function getGenomeContext(db, workspaceId) {
   return {
+    project_memory: latestProjectMemoryReceipt(db, workspaceId),
     active_characters: db.prepare(`
       SELECT char_id, name, role, status, location, arc_stage, traits
       FROM memory_characters
