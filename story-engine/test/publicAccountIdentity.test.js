@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { authenticatePublicAccountPassword, preparePublicAccountEmailRequest, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
 
 const ref = 'iuxworqsqnyilbxrfctv';
@@ -42,7 +43,8 @@ test('missing provider, unverified email, anonymous identity and provider errors
 
 test('password exchange verifies the issued token on the configured project and returns identity only', async () => {
   const calls = [];
-  const result = await authenticatePublicAccountPassword(' Reader@example.test ', ' synthetic password ', {env, fetchImpl: async (url, opts) => {
+  const password = ` ${syntheticPassword()} `;
+  const result = await authenticatePublicAccountPassword(' Reader@example.test ', password, {env, fetchImpl: async (url, opts) => {
     calls.push(url);
     assert.equal(opts.redirect, 'error');
     assert.equal(opts.headers.apikey, env.STORYENGINE_SUPABASE_PUBLISHABLE_KEY);
@@ -52,7 +54,7 @@ test('password exchange verifies the issued token on the configured project and 
       return new Response(null, {status:204});
     }
     if (opts.method === 'POST') {
-      assert.deepEqual(JSON.parse(opts.body), {email:'Reader@example.test', password:' synthetic password '});
+      assert.deepEqual(JSON.parse(opts.body), {email:'Reader@example.test', password:password});
       return Response.json({access_token:'synthetic-token', refresh_token:'not-returned', user:{id:'untrusted'}});
     }
     assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
@@ -84,7 +86,8 @@ test('password exchange never grants identity for provider rejection, unverified
 });
 
 test('signup and recovery prepare distinct PKCE email requests with fixed StoryEngine callback targets', () => {
-  const signup = preparePublicAccountEmailRequest('signup', {email:' Reader@example.test ', password:'synthetic password'}, {env});
+  const password = syntheticPassword();
+  const signup = preparePublicAccountEmailRequest('signup', {email:' Reader@example.test ', password}, {env});
   const recovery = preparePublicAccountEmailRequest('recovery', {email:'reader@example.test'}, {env});
   assert.equal(new URL(signup.url).origin, env.SUPABASE_URL);
   assert.equal(new URL(signup.url).pathname, '/auth/v1/signup');
@@ -92,6 +95,7 @@ test('signup and recovery prepare distinct PKCE email requests with fixed StoryE
   assert.equal(new URL(signup.url).searchParams.get('redirect_to'), 'https://storyengine.jussco.company/auth/confirm');
   assert.equal(new URL(recovery.url).searchParams.get('redirect_to'), 'https://storyengine.jussco.company/auth/reset');
   assert.equal(signup.body.email, 'Reader@example.test');
+  assert.equal(signup.body.password, password);
   assert.equal(signup.body.code_challenge_method, 's256');
   assert.match(signup.body.code_challenge, /^[A-Za-z0-9_-]{43}$/);
   assert.notEqual(signup.verifier, recovery.verifier);
@@ -118,7 +122,8 @@ test('two confirmed creator accounts never inherit each other’s tenant, role, 
   }
 });
 
-const syntheticPassword = () => 'x'.repeat(24);
+// Test-only input generated in memory; all provider calls in this file are mocked.
+const syntheticPassword = () => randomBytes(18).toString('hex');
 
 test('temporary provider session is closed even when creator verification fails', async () => {
   for (const invalidUser of [{email_confirmed_at:null}, {factors:[{status:'verified'}]}]) {
