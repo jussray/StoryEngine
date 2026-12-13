@@ -80,3 +80,20 @@ test('duplicate catalog identities cannot establish an absent product', () => {
 test('canonical unrelated product IDs remain valid absence evidence', () => {
   assert.equal(projectJussPayCatalog([{id:'promptos'}, {id:'protect_one_business'}]).catalog_status, 'not_listed');
 });
+
+for (const status of [401,403]) test(`HTTP ${status} reports explicit catalog access denial without authorizing payments`,async()=>{
+ const r=await observeJussPayCatalog({fetchImpl:async()=>new Response('Forbidden',{status})});
+ assert.equal(r.catalog_status,'unknown');
+ assert.equal(r.reason,'catalog_access_denied');
+ assert.equal(r.checkout_enabled,false);
+ assert.equal(r.entitlement_verified,false);
+ assert.equal(r.payment_verified,false);
+});
+test('malformed successful response is not access denial',async()=>{
+ const r=await observeJussPayCatalog({fetchImpl:async()=>new Response('<html>Oops</html>',{headers:{'content-type':'text/html'}})});
+ assert.equal(r.reason,'catalog_access_or_format_unverified');
+});
+test('mapping-only row remains unavailable',async()=>{
+ const r=await observeJussPayCatalog({fetchImpl:async()=>Response.json([{id:'storyengine',purchaseStatus:'unavailable',offerConfigured:false,providerAvailabilityVerified:false}])});
+ assert.equal(r.catalog_status,'unavailable');assert.equal(r.payment_verified,false);
+});

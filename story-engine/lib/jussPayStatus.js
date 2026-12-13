@@ -30,6 +30,10 @@ export async function observeJussPayCatalog({ fetchImpl = globalThis.fetch } = {
       method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(2500)
     });
+    if (response && !response.redirected && (!response.url || response.url === CATALOG) && [401, 403].includes(response.status)) {
+      if (response.body) void response.body.cancel().catch(() => {});
+      return status('unknown','catalog_access_denied');
+    }
     if (!response || response.status !== 200 || response.redirected ||
         (response.url && response.url !== CATALOG) ||
         !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') || '')) {
