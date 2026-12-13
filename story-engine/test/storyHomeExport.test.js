@@ -47,3 +47,44 @@ test('workspace without a run still enables private export', async () => {
   const { element } = await run(200, 404);
   assert.equal(element('epubExport').disabled, false);
 });
+
+const download = source.slice(source.indexOf('async function downloadEpub()'), source.indexOf("    document.getElementById('epubExport').addEventListener"));
+async function exportBook({ code = 200, mime = 'application/epub+zip', size = 42, title = 'EPUB proof' } = {}) {
+  const button = { disabled: false }, status = {}, downloads = [];
+  let revoked = 0;
+  const document = {
+    getElementById(id) { return id === 'epubExport' ? button : id === 'pageStatus' ? status : { textContent: title }; },
+    createElement() { return { click() { downloads.push(this.download); }, remove() {} }; },
+    body: { append() {} }
+  };
+  const context = {
+    document, workspaceId: 'proof',
+    fetch: async () => ({ status: code, ok: code === 200, headers: { get: () => mime }, blob: async () => ({ size }) }),
+    URL: { createObjectURL: () => 'blob:synthetic', revokeObjectURL() { revoked++; } },
+    setTimeout: callback => callback()
+  };
+  await vm.runInNewContext(download + '\ndownloadEpub()', context);
+  return { button, status, downloads, revoked };
+}
+test('private EPUB uses a safe title filename and revokes the object URL', async () => {
+  const result = await exportBook();
+  assert.deepEqual(result.downloads, ['epub-proof.epub']);
+  assert.equal(result.revoked, 1);
+  assert.deepEqual((await exportBook({ title: 'CON' })).downloads, ['story.epub']);
+  assert.deepEqual((await exportBook({ title: '../A / B' })).downloads, ['a-b.epub']);
+});
+test('empty and non-EPUB responses do not create a download', async () => {
+  for (const options of [{ size: 0 }, { mime: 'text/html' }]) {
+    const result = await exportBook(options);
+    assert.deepEqual(result.downloads, []);
+    assert.equal(result.status.className, 'status error');
+    assert.equal(result.button.disabled, false);
+  }
+});
+test('access loss disables download while transient failures permit retry', async () => {
+  for (const code of [401, 403, 404, 422, 503]) {
+    const result = await exportBook({ code });
+    assert.deepEqual(result.downloads, []);
+    assert.equal(result.button.disabled, [401, 403, 404].includes(code));
+  }
+});
