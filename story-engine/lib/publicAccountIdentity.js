@@ -57,6 +57,8 @@ export async function authenticatePublicAccountPassword(email, password, {env = 
   const target = resolvePublicAuthTarget(env);
   const address = normalizePublicAccountLoginEmail(email);
   if (!target || !address || typeof password !== 'string' || !password || Buffer.byteLength(password, 'utf8') > 1024) return null;
+  let accessToken;
+  let identity = null;
   try {
     const response = await fetchImpl(target.origin + '/auth/v1/token?grant_type=password', {
       method: 'POST',
@@ -67,14 +69,31 @@ export async function authenticatePublicAccountPassword(email, password, {env = 
     });
     if (!response.ok) return null;
     const issued = await response.json();
-    const user = await readConfirmedUser(issued?.access_token, target, fetchImpl);
+    if (typeof issued?.access_token !== 'string' || !issued.access_token || issued.access_token.length > 8192 || /\s/.test(issued.access_token)) return null;
+    accessToken = issued.access_token;
+    const user = await readConfirmedUser(accessToken, target, fetchImpl);
     // Do not exchange a password-only login for a local identity if the
     // provider reports additional factors; that requires a separate flow.
     if (!user || (user.factors !== undefined && (!Array.isArray(user.factors) || user.factors.length !== 0))) return null;
-    return creatorIdentity(user);
+    identity = creatorIdentity(user);
   } catch {
-    return null;
+    identity = null;
+  } finally {
+    // The upstream session is used only to verify identity, not to authorize
+    // application requests. Close this session without affecting other devices.
+    if (accessToken) {
+      try {
+        const cleanup = await fetchImpl(target.origin + '/auth/v1/logout?scope=local', {
+          method: 'POST',
+          headers: {apikey: target.key, Authorization: 'Bearer ' + accessToken},
+          redirect: 'error',
+          signal: AbortSignal.timeout(5000)
+        });
+        if (!cleanup.ok) identity = null;
+      } catch { identity = null; }
+    }
   }
+  return identity;
 }
 
 // Transport preparation only: the caller must bind the verifier to an
