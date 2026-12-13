@@ -63,9 +63,9 @@ function logResolved(db, chapter, resolved, correlationId) {
   });
 }
 
-export function analyzeChapter(db, chapter, options = {}) {
-  const state = getState(db, chapter.workspace_id);
-  if (!state) return { incidents: [], resolved_incidents: [], state_missing: true };
+// Shared read-only rule evaluation; the seed gate must not resolve incidents as a side effect.
+export function inspectChapterContinuity(chapter, state) {
+  if (!state) return { findings: [], token_estimate: null, state_missing: true };
 
   const content = chapter.content || chapter.text || '';
   const rules = Array.isArray(state.state?.continuity_rules)
@@ -89,6 +89,15 @@ export function analyzeChapter(db, chapter, options = {}) {
       weight: 0.4
     });
   }
+
+  return { findings, token_estimate: tokenEstimate, state_missing: false };
+}
+
+export function analyzeChapter(db, chapter, options = {}) {
+  const state = getState(db, chapter.workspace_id);
+  const inspection = inspectChapterContinuity(chapter, state);
+  if (inspection.state_missing) return { incidents: [], resolved_incidents: [], state_missing: true };
+  const { findings, token_estimate: tokenEstimate } = inspection;
 
   const correlationId = options.correlation_id || id('inc_lindy');
 
