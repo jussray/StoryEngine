@@ -66,3 +66,12 @@ test('each story genre has its own source art and Real Life centers the realisti
   assert.deepEqual(frames, expected);
   assert.match(css, /#guestPortal \.storybook-panel:nth-child\(3\) img\s*\{[^}]*object-position:\s*38% center/);
 });
+
+test('authenticated Comic Polaroid uses unmistakable inked comic artwork', () => {
+  const html = readFileSync(new URL('../public/front_door.html', import.meta.url), 'utf8');
+  const creatorStart = html.indexOf('<main id="creatorShell"');
+  const creatorEnd = html.indexOf('id="shapeView"', creatorStart);
+  assert.ok(creatorStart >= 0 && creatorEnd > creatorStart);
+  const collage = html.slice(creatorStart, creatorEnd);
+  assert.match(collage, /<figure class="polaroid">\s*<img src="\/assets\/story\/panel-comic-original\.svg"[^>]*\/>\s*<span>Comic<\/span>\s*<\/figure>/);
+});
