@@ -56,7 +56,7 @@
 .storybook-panel:nth-child(5) { --tilt:9deg; --lift:14px; --delay:-1.9s; height:77%; }
 .storybook-panel img { display:block; width:100%; height:calc(100% - 24px); object-fit:cover; border-radius:3px; }
 /* The Real Life frame highlights the realistic woman, not the neighboring anime panel. */
-#guestPortal .storybook-panel:nth-child(3) img { object-position:25% center; }
+#guestPortal .storybook-panel:nth-child(3) img { object-position:38% center; }
 
 .storybook-panel figcaption { display:block; white-space:nowrap; font: italic 600 clamp(10px,1.3vw,17px)/1.25 Georgia,serif; margin-top:5px; }
 .storybook-panel--comic { background:#fff2c9; border-color:#181126; box-shadow:0 9px 25px #10071b,0 0 20px rgba(252,183,81,.7); }
