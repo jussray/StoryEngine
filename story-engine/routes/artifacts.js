@@ -3,6 +3,9 @@
 import { json } from '../lib/miniRouter.js';
 import { getArtifact, listArtifacts, listArtifactSummaries, validateArtifactWithPlaywright } from '../lib/artifactValidation.js';
 import { requireWorkspaceAccess } from '../lib/securityContext.js';
+import * as Story from '../models/storyModel.js';
+import * as Chapter from '../models/chapterModel.js';
+import { buildEpub } from '../lib/bookEpub.js';
 
 function validationBaseUrl() {
   const configured = String(process.env.ARTIFACT_PLAYWRIGHT_BASE_URL || '').trim();
@@ -12,6 +15,29 @@ function validationBaseUrl() {
 }
 
 export default function artifactRoutes(router, db) {
+  router.get('/api/workspaces/:workspace_id/exports/epub', (req, res) => {
+    const { workspace_id } = req.params;
+    if (!workspace_id.trim()) return json(res, 400, { error: 'workspace_required' });
+    if (!requireWorkspaceAccess(req, res, workspace_id)) return;
+    try {
+      const story = Story.get(db, workspace_id);
+      if (!story) return json(res, 404, { error: 'workspace_not_found' });
+      const chapters = Chapter.list(db, workspace_id);
+      let archive;
+      try { archive = buildEpub(story, chapters); }
+      catch { return json(res, 422, { error: 'manuscript_empty_or_outside_export_limit' }); }
+      res.writeHead(200, {
+        'Content-Type': 'application/epub+zip',
+        'Content-Length': archive.length,
+        'Content-Disposition': 'attachment; filename="story.epub"',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      res.end(archive);
+    } catch {
+      json(res, 500, { error: 'epub_export_failed' });
+    }
+  });
   router.get('/api/artifacts/:artifact_id', (req, res) => {
     try {
       const artifact = getArtifact(db, req.params.artifact_id);
