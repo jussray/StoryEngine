@@ -64,3 +64,19 @@ test('valid multibyte UTF-8 catalog remains readable', async () => {
   assert.equal(result.catalog_status,'unavailable');
   assert.equal(result.checkout_enabled,false);
 });
+
+test('malformed IDs cannot establish a catalog observation', () => {
+  for (const id of ['', ' ', ' storyengine', 'StoryEngine']) {
+    const result = projectJussPayCatalog([{id}]);
+    assert.equal(result.catalog_status, 'unknown', JSON.stringify(id));
+    assert.equal(result.checkout_enabled, false);
+  }
+});
+
+test('duplicate catalog identities cannot establish an absent product', () => {
+  assert.equal(projectJussPayCatalog([{id:'other'}, {id:'other'}]).catalog_status, 'unknown');
+});
+
+test('canonical unrelated product IDs remain valid absence evidence', () => {
+  assert.equal(projectJussPayCatalog([{id:'promptos'}, {id:'protect_one_business'}]).catalog_status, 'not_listed');
+});
