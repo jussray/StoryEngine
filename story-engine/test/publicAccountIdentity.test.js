@@ -46,6 +46,11 @@ test('password exchange verifies the issued token on the configured project and 
     calls.push(url);
     assert.equal(opts.redirect, 'error');
     assert.equal(opts.headers.apikey, env.STORYENGINE_SUPABASE_PUBLISHABLE_KEY);
+    if (url.endsWith('/logout?scope=local')) {
+      assert.equal(opts.method, 'POST');
+      assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
+      return new Response(null, {status:204});
+    }
     if (opts.method === 'POST') {
       assert.deepEqual(JSON.parse(opts.body), {email:'Reader@example.test', password:' synthetic password '});
       return Response.json({access_token:'synthetic-token', refresh_token:'not-returned', user:{id:'untrusted'}});
@@ -53,7 +58,7 @@ test('password exchange verifies the issued token on the configured project and 
     assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
     return Response.json({id, email_confirmed_at:'2026-12-07T00:00:00Z', is_anonymous:false, factors:[]});
   }});
-  assert.deepEqual(calls, [env.SUPABASE_URL + '/auth/v1/token?grant_type=password', env.SUPABASE_URL + '/auth/v1/user']);
+  assert.deepEqual(calls, [env.SUPABASE_URL + '/auth/v1/token?grant_type=password', env.SUPABASE_URL + '/auth/v1/user', env.SUPABASE_URL + '/auth/v1/logout?scope=local']);
   assert.deepEqual(result, {actor_id:'supabase:' + id, tenant_id:'supabase:' + id, role:'creator', principal_type:'human', workspace_ids:[]});
 });
 
@@ -110,5 +115,32 @@ test('two confirmed creator accounts never inherit each other’s tenant, role, 
   for (const account of [a,b]) {
     assert.equal(account.role,'creator');
     assert.deepEqual(account.workspace_ids,[]);
+  }
+});
+
+test('temporary provider session is closed even when creator verification fails', async () => {
+  for (const invalidUser of [{email_confirmed_at:null}, {factors:[{status:'verified'}]}]) {
+    const calls = [];
+    const fetchImpl = async (url, opts) => {
+      calls.push(url);
+      if (url.endsWith('grant_type=password')) return Response.json({access_token:'synthetic'});
+      if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07', ...invalidUser});
+      assert.equal(opts.headers.Authorization,'Bearer synthetic');
+      return new Response(null,{status:204});
+    };
+    assert.equal(await authenticatePublicAccountPassword('a@b.test','test',{env,fetchImpl}),null);
+    assert.equal(calls.at(-1),env.SUPABASE_URL + '/auth/v1/logout?scope=local');
+  }
+});
+
+test('failed temporary session cleanup never grants a local creator identity', async () => {
+  for (const throws of [false,true]) {
+    const fetchImpl = async (url) => {
+      if (url.endsWith('grant_type=password')) return Response.json({access_token:'synthetic'});
+      if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07',factors:[]});
+      if (throws) throw Error('transport unavailable');
+      return new Response(null,{status:503});
+    };
+    assert.equal(await authenticatePublicAccountPassword('a@b.test','test',{env,fetchImpl}),null);
   }
 });
