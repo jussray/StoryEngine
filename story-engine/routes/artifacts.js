@@ -4,8 +4,7 @@ import { json } from '../lib/miniRouter.js';
 import { getArtifact, listArtifacts, listArtifactSummaries, validateArtifactWithPlaywright } from '../lib/artifactValidation.js';
 import { requireWorkspaceAccess } from '../lib/securityContext.js';
 import * as Story from '../models/storyModel.js';
-import * as Chapter from '../models/chapterModel.js';
-import { buildEpub } from '../lib/bookEpub.js';
+import { buildEpub, MAX_BYTES, MAX_CHAPTERS } from '../lib/bookEpub.js';
 
 function validationBaseUrl() {
   const configured = String(process.env.ARTIFACT_PLAYWRIGHT_BASE_URL || '').trim();
@@ -15,16 +14,19 @@ function validationBaseUrl() {
 }
 
 export default function artifactRoutes(router, db) {
-  router.get('/api/workspaces/:workspace_id/exports/epub', (req, res) => {
+  function exportEpub(req, res, metadata = null) {
     const { workspace_id } = req.params;
-    if (!workspace_id.trim()) return json(res, 400, { error: 'workspace_required' });
+    if (!workspace_id || workspace_id !== workspace_id.trim()) return json(res, 400, { error: 'workspace_required' });
+    if (!req.auth?.tenant_id || !req.auth?.actor_id) return json(res, 401, { error: 'authentication_required' });
     if (!requireWorkspaceAccess(req, res, workspace_id)) return;
     try {
       const story = Story.get(db, workspace_id);
       if (!story) return json(res, 404, { error: 'workspace_not_found' });
-      const chapters = Chapter.list(db, workspace_id);
+      const totals = db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(COALESCE(title, \'\') AS BLOB)) + length(CAST(COALESCE(content, \'\') AS BLOB))), 0) AS bytes FROM chapters WHERE workspace_id = ?').get(workspace_id);
+      if (!totals.count || totals.count > MAX_CHAPTERS || totals.bytes > MAX_BYTES) return json(res, 422, { error: 'manuscript_empty_or_outside_export_limit' });
+      const chapters = db.prepare('SELECT title, content, position FROM chapters WHERE workspace_id = ? ORDER BY position ASC, id ASC LIMIT ?').all(workspace_id, MAX_CHAPTERS + 1);
       let archive;
-      try { archive = buildEpub(story, chapters); }
+      try { archive = buildEpub(story, chapters, metadata); }
       catch { return json(res, 422, { error: 'manuscript_empty_or_outside_export_limit' }); }
       res.writeHead(200, {
         'Content-Type': 'application/epub+zip',
@@ -37,7 +39,9 @@ export default function artifactRoutes(router, db) {
     } catch {
       json(res, 500, { error: 'epub_export_failed' });
     }
-  });
+  }
+  router.get('/api/workspaces/:workspace_id/exports/epub', (req, res) => exportEpub(req, res));
+  router.post('/api/workspaces/:workspace_id/exports/epub', (req, res) => exportEpub(req, res, req.body || {}));
   router.get('/api/artifacts/:artifact_id', (req, res) => {
     try {
       const artifact = getArtifact(db, req.params.artifact_id);

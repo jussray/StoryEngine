@@ -7,6 +7,8 @@ import { creativeProfileContext, upsertCreativeProfile } from './creativeProfile
 import { getStoryGenome, getStoryGenomeVersion, buildStoryGenome } from './storyGenome.js';
 import { getChildrenBookProfile } from './childrenBookProfile.js';
 import { evaluateAudienceFit } from './audienceLens.js';
+import { getState } from '../models/lindymodeModel.js';
+import { inspectChapterContinuity } from './lindymodeProcessor.js';
 import { evaluateWorkspace, persistDecision } from './decisionEngine.js';
 import { log } from '../models/eventModel.js';
 import { getProjectMemory, refreshProjectMemory } from './projectMemory.js';
@@ -97,7 +99,7 @@ function pageOrChapterBeats(chapters) {
   }));
 }
 
-function validateLindymodeSeed(profile, chapters) {
+function validateLindymodeSeed(db, workspaceId, profile, chapters) {
   const findings = [];
   const childProfile = profile?.instructions?.children_book_profile || null;
   const manuscript = chapters.map(chapter => String(chapter.content ?? chapter.text ?? '').trim()).join('\n\n');
@@ -120,8 +122,37 @@ function validateLindymodeSeed(profile, chapters) {
   }
   if (audienceFit.active && !audienceFit.passed) findings.push(...audienceFit.findings.map(finding => ({ ...finding, source: 'lindymode_seed_validation' })));
 
+  const state = getState(db, workspaceId);
+  const hasState = Number.isInteger(state?.version) && state.version > 0;
+  const continuity = {
+    method: 'lindymode_chapter_rules_v1',
+    state_version: hasState ? state.version : null,
+    status: 'not_run',
+    checked_chapter_count: 0,
+    failed_chapter_count: 0
+  };
+  if (!hasState) {
+    findings.push({ severity: 'critical', code: 'seed_continuity_state_missing', message: 'Canonical Lindymode state is required before chapter validation.' });
+  } else if (chapters.length && !emptyUnits.length) {
+    for (const chapter of chapters) {
+      const inspection = inspectChapterContinuity(chapter, state);
+      continuity.checked_chapter_count++;
+      if (inspection.findings.length) {
+        continuity.failed_chapter_count++;
+        findings.push({
+          severity: 'critical', code: 'seed_chapter_continuity_failed',
+          chapter_id: chapter.id,
+          rule_types: [...new Set(inspection.findings.map(finding => finding.type))],
+          message: 'Source chapter requires continuity correction before conversion.'
+        });
+      }
+    }
+    continuity.status = continuity.failed_chapter_count ? 'blocked' : 'completed';
+  }
+
   return {
     stage: 'lindymode_validation',
+    continuity_check: continuity,
     status: findings.some(finding => finding.severity === 'critical') ? 'blocked' : 'completed',
     passed: !findings.some(finding => finding.severity === 'critical'),
     preset: childProfile || profile?.instructions || null,
@@ -268,6 +299,13 @@ function hydrateBlueprint(db, row) {
     return candidate?.status === 'conversion_ready' &&
       candidate.conversion_ready === true &&
       stages.every(stage => candidate[stage]?.status === 'completed' && candidate[stage]?.passed === true) &&
+      candidate.lindymode_validation.continuity_check?.method === 'lindymode_chapter_rules_v1' &&
+      candidate.lindymode_validation.continuity_check.status === 'completed' &&
+      candidate.lindymode_validation.continuity_check.failed_chapter_count === 0 &&
+      Number.isInteger(candidate.lindymode_validation.continuity_check.checked_chapter_count) &&
+      candidate.lindymode_validation.continuity_check.checked_chapter_count > 0 &&
+      candidate.lindymode_validation.continuity_check.checked_chapter_count === candidate.lindymode_validation.genome_signals?.source_unit_count &&
+      candidate.lindymode_validation.continuity_check.state_version === candidate.ooda_decision.state_version &&
       candidate.ooda_decision.action === 'NORMAL' && candidate.ooda_decision.readiness === 'READY' &&
       Number.isInteger(candidate.ooda_decision.state_version) && candidate.ooda_decision.state_version > 0 &&
       Number.isInteger(candidate.project_memory?.version) && candidate.project_memory.version > 0 &&
@@ -354,7 +392,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
   };
   const sourceHash = seedSourceHash(story, chapters, profile);
   const fullText = sourceText(chapters);
-  const lindymodeValidation = validateLindymodeSeed(profile, chapters);
+  const lindymodeValidation = validateLindymodeSeed(db, sourceWorkspaceId, profile, chapters);
   const childProfile = profile?.instructions?.children_book_profile || getChildrenBookProfile(profile?.audience, profile?.medium);
   const now = Date.now();
   const existing = db.prepare('SELECT blueprint_id FROM story_blueprints WHERE source_workspace_id=?').get(sourceWorkspaceId);
@@ -460,6 +498,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
       status,
       source_hash: sourceHash,
       lindymode_validated: lindymodeValidation.passed,
+      lindymode_continuity_check: lindymodeValidation.continuity_check,
       ooda_cleared: oodaDecision.passed,
       redteam_cleared: redteam.passed,
       phase_statuses: { lindymode_validation: lindymodeValidation.status, ooda_decision: oodaDecision.status, redteam_seed_check: redteam.status },
