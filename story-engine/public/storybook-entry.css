@@ -5,7 +5,8 @@
   background-position: center; background-size: cover;
 }
 #guestPortal .portal-brand {
-  z-index: 4; margin: clamp(16px,3.5vh,42px) auto 0; padding: 0 16px;
+  z-index: 4; order: 1;
+  margin: 0 auto clamp(6px,1.4vh,15px); padding: 0 16px;
 }
 #guestPortal .portal-brand h1 {
   font-size: clamp(52px,7.3vw,105px); line-height:1.04;
@@ -16,7 +17,7 @@
 }
 #guestPortal .portal-brand .portal-sigil { display: none; }
 #guestPortal .portal-entry {
-  z-index: 4; margin: 0 auto clamp(18px,3.5vh,42px); width:min(460px,calc(100% - 36px));
+  z-index: 4; order: 2; margin: 0 auto clamp(18px,3.5vh,42px); width:min(460px,calc(100% - 36px));
   padding: 14px 18px 20px; border-radius: 24px;
   border: 1px solid rgba(255,230,255,.38);
   background: linear-gradient(135deg,rgba(43,19,78,.42),rgba(11,14,48,.45));
@@ -26,6 +27,8 @@
 }
 #guestPortal .portal-script { font: italic 19px Georgia,serif; color:#fff1fc; margin-bottom:14px; }
 #guestPortal .portal-action { min-height:56px; }
+/* Keep the accessible DOM heading first, but visually let the worlds emerge above the title. */
+#guestPortal .storybook-stage { order: 0; }
 .storybook-stage {
   --page-light: #ffbf72;
   position: relative; width: min(1110px,94vw);
@@ -105,7 +108,7 @@
   45%,70% { transform:rotateY(-165deg); opacity:.8; }
 }
 @media (max-width:680px) {
-  #guestPortal .portal-brand { margin: 28px auto 0; }
+  #guestPortal .portal-brand { margin: 0 auto 10px; }
   #guestPortal .portal-brand h1 { font-size:clamp(42px,11vw,65px); }
   #guestPortal .portal-brand p { font-size:19px; }
   .storybook-stage { width:100vw; height:clamp(255px,45vh,400px); min-height:230px; }
