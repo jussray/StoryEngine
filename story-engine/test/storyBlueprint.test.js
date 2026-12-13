@@ -402,8 +402,8 @@ test('missing Lindymode state cannot authorize a conversion', () => {
   try {
     const workspaceId = createValidatedBook(db, false);
     const gate = buildStoryBlueprint(db, workspaceId).blueprint.seed_gate;
-    assert.equal(gate.status, 'blocked_ooda');
-    assert.equal(gate.ooda_decision.action, 'INTERVENE');
+    assert.equal(gate.status, 'blocked_lindymode');
+    assert.equal(gate.ooda_decision.status, 'not_run');
     assert.equal(gate.redteam_seed_check.status, 'not_run');
     assert.deepEqual(getBlueprintContinuationOptions(db, workspaceId).options, []);
   } finally { db.close(); }
@@ -563,4 +563,55 @@ test('legacy validated Blueprint without a project-memory receipt requires one e
   } finally {
     db.close();
   }
+});
+
+
+test('Lindymode evaluates chapter rules before OODA without mutating existing incidents', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const original = buildStoryBlueprint(db, workspaceId);
+    assert.equal(original.validation.passed, true);
+    const originalCheck = original.blueprint.seed_gate.lindymode_validation.continuity_check;
+    assert.equal(originalCheck.status, 'completed');
+    assert.equal(originalCheck.checked_chapter_count, 2);
+    upsertState(db, workspaceId, { state: { continuity_rules: [{ type: 'forbidden_phrase', value: 'soft rain', weight: 0.25 }] } });
+    assert.equal(getBlueprintContinuationOptions(db, workspaceId).seed_gate.status, 'requires_revalidation');
+    const before = db.prepare('SELECT COUNT(*) AS count FROM ooda_decisions WHERE workspace_id=?').get(workspaceId).count;
+    const blocked = buildStoryBlueprint(db, workspaceId);
+    const gate = blocked.blueprint.seed_gate;
+    assert.equal(gate.status, 'blocked_lindymode');
+    assert.equal(gate.lindymode_validation.continuity_check.status, 'blocked');
+    assert.equal(gate.lindymode_validation.continuity_check.checked_chapter_count, 2);
+    assert.equal(gate.lindymode_validation.continuity_check.failed_chapter_count, 1);
+    assert.ok(gate.lindymode_validation.findings.some(f => f.code === 'seed_chapter_continuity_failed' && f.rule_types.includes('forbidden_phrase')));
+    assert.equal(gate.ooda_decision.status, 'not_run');
+    assert.equal(gate.redteam_seed_check.status, 'not_run');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM ooda_decisions WHERE workspace_id=?').get(workspaceId).count, before);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM lindymode_incidents WHERE workspace_id=?').get(workspaceId).count, 0);
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+    const chapter = Chapter.list(db, workspaceId)[1];
+    Chapter.update(db, chapter.id, { content: 'Cloud let gentle water fall. The flowers grew.' });
+    const rebuilt = buildStoryBlueprint(db, workspaceId);
+    assert.equal(rebuilt.validation.passed, true);
+    assert.equal(rebuilt.blueprint.seed_gate.lindymode_validation.continuity_check.failed_chapter_count, 0);
+  } finally { db.close(); }
+});
+
+test('legacy seed with no chapter-rule receipt must be rebuilt', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const built = buildStoryBlueprint(db, workspaceId);
+    assert.equal(built.validation.passed, true);
+    const row = db.prepare('SELECT blueprint_json, validation_json FROM story_blueprints WHERE source_workspace_id=?').get(workspaceId);
+    const blueprint = JSON.parse(row.blueprint_json);
+    const validation = JSON.parse(row.validation_json);
+    delete blueprint.seed_gate.lindymode_validation.continuity_check;
+    delete validation.seed_gate.lindymode_validation.continuity_check;
+    db.prepare('UPDATE story_blueprints SET blueprint_json=?, validation_json=? WHERE source_workspace_id=?').run(JSON.stringify(blueprint), JSON.stringify(validation), workspaceId);
+    assert.equal(getBlueprintContinuationOptions(db, workspaceId).seed_gate.status, 'requires_revalidation');
+    assert.throws(() => convertBlueprint(db, workspaceId, 'movie'), /Seed is not conversion-ready/);
+    assert.equal(buildStoryBlueprint(db, workspaceId).validation.passed, true);
+  } finally { db.close(); }
 });
