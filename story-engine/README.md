@@ -46,6 +46,25 @@ The repository contains a `supabase/` migration carrier for the founder-selected
 
 The migration is server-only by default: RLS is enabled and forced, `anon` and `authenticated` direct access is revoked, and no browser policy is created. Do **not** call Supabase production persistence until the provider project association, migration result, credentials, data cutover, and real runtime path are separately proven.
 
+## Project Memory
+
+StoryEngine project memory is workspace-scoped application state, not ChatGPT account memory.
+
+- Existing workspaces bootstrap a versioned memory receipt lazily on first memory access; startup does not perform an unbounded backfill.
+- Every production workspace-creation path bootstraps memory version 1 immediately: direct story creation, autonomous StoryEngine, Writer/Co-Writer Assist, and derived/adaptation workspaces.
+- `project_memory_versions` stores immutable SHA-256 snapshots over story identity, Creative Profile, workspace Assist authority, chapter metadata, canon, memory entities, unresolved memory diffs, Lindymode continuity evidence, Story Genome state, and source/proposal state.
+- Unchanged reads deduplicate instead of minting fake history. A real story/profile/Assist/canon/memory/continuity change creates the next immutable version.
+- Story Universe exposes the current version/hash and the authenticated API exposes current + historical snapshots:
+  - `GET /api/memory/:workspace_id/project`
+  - `GET /api/memory/:workspace_id/project/versions`
+  - `GET /api/memory/:workspace_id/project/versions/:version`
+- Chapter Builder, the L99 `story_memory` stage, Story Blueprint conversions, IP Seed, Story Video and image generation record the exact project-memory receipt they consumed.
+- Blueprint conversion authority fails closed when project memory changes after validation; the seed must be explicitly rebuilt against the current memory before new adaptations can be created.
+- Image-generation fingerprints include the project-memory hash, preventing reuse of an older paid-generation job after story memory changes.
+- Raw legacy rows that bypass current creation code remain supported: first authorized memory read creates version 1 without replacing the workspace.
+
+Project memory is a provenance/continuity layer over the existing canon/entity tables; it does not create a second canon authority and does not authorize a Supabase cutover.
+
 ## Main creator path
 
 The current launch-critical path is:

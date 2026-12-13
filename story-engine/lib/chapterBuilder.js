@@ -5,6 +5,7 @@ import { getArchitecture } from './storyArchitect.js';
 import { getGenomeContext, patchMemoryFromChapter } from './memoryEngine.js';
 import { enqueueRuntime } from './runtimeDispatcher.js';
 import { log } from '../models/eventModel.js';
+import { getProjectMemory, refreshProjectMemory } from './projectMemory.js';
 
 function wordTarget(value) {
   const number = Number(value || 1200);
@@ -65,6 +66,7 @@ export function buildChapterDraft(db, input = {}) {
   if (!planned) throw new Error('Planned chapter not found.');
 
   const startedAt = Date.now();
+  const sourceProjectMemory = getProjectMemory(db, workspaceId);
   const context = getGenomeContext(db, workspaceId);
   const content = input.content || buildDraftText(planned, architecture, context, input);
   const existing = findExistingChapter(db, workspaceId, planned);
@@ -100,6 +102,7 @@ export function buildChapterDraft(db, input = {}) {
       source: 'chapter_builder'
     }
   ]);
+  const projectMemory = refreshProjectMemory(db, workspaceId, { reason: 'chapter_builder_drafted' });
   const dispatch = enqueueRuntime(db, workspaceId, 'chapter_builder_drafted', id);
 
   log(db, {
@@ -122,7 +125,15 @@ export function buildChapterDraft(db, input = {}) {
     action,
     memory: {
       diff_count: memoryDiffs.length,
-      context
+      context,
+      source_project: {
+        version: sourceProjectMemory.version,
+        memory_hash: sourceProjectMemory.memory_hash
+      },
+      project: {
+        version: projectMemory.version,
+        memory_hash: projectMemory.memory_hash
+      }
     },
     dispatch
   };

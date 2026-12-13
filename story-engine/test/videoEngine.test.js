@@ -53,6 +53,8 @@ test('render modes and visual styles are separate zero-cost decisions', () => {
       });
       assert.equal(blueprint.target_mode, mode);
       assert.equal(blueprint.visual_style, style);
+      assert.equal(blueprint.project_memory.version, 1);
+      assert.match(blueprint.project_memory.memory_hash, /^sha256:/);
       assert.equal(blueprint.preview_renderer, 'motion_book_html');
       assert.equal(blueprint.cost_plan.estimated_cost_usd, 0);
       assert.equal(blueprint.cost_plan.provider_generation_enabled, false);
@@ -149,7 +151,7 @@ test('video job emits a reusable non-anime artifact and Control Room style evide
     assert.match(artifact.html, /Provider cost: \$0\.00/);
 
     const events = db.prepare(`SELECT event_type FROM events WHERE workspace_id=? ORDER BY id`).all('workspace_video_test');
-    assert.deepEqual(events.map(item => item.event_type), ['video.plan.completed', 'video.artifact.generated']);
+    assert.deepEqual(events.map(item => item.event_type), ['project_memory.version_created', 'video.plan.completed', 'video.artifact.generated']);
 
     const overview = storyVideoEngineOverview(db);
     assert.equal(overview.status, 'awaiting_validation');

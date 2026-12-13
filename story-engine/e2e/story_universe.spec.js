@@ -16,6 +16,8 @@ test('Story Universe persists creator-locked canon through the real runtime', as
   expect(storyResponse.status()).toBe(201);
   const story = await storyResponse.json();
   const workspaceId = story.workspace_id;
+  expect(story.project_memory.version).toBe(1);
+  expect(story.project_memory.memory_hash).toMatch(/^sha256:/);
 
   await establishBrowserSession(page);
   await page.goto(`/story_universe.html?workspace_id=${encodeURIComponent(workspaceId)}`);
@@ -23,6 +25,7 @@ test('Story Universe persists creator-locked canon through the real runtime', as
   await expect(page.getByTestId('story-universe')).toBeVisible();
   await expect(page.locator('#pageStatus')).toContainText('Runtime connected');
   await expect(page.locator('#anchorCount')).toHaveText('0');
+  await expect(page.locator('#memoryVersion')).toHaveText('v1');
   await expect(page.locator('#writerLink')).toHaveAttribute(
     'href',
     `/chapters.html?workspace_id=${encodeURIComponent(workspaceId)}`
@@ -44,6 +47,7 @@ test('Story Universe persists creator-locked canon through the real runtime', as
   await expect(canonRow).toContainText('Creator locked');
   await expect(page.locator('#anchorCount')).toHaveText('1');
   await expect(page.locator('#lockedCount')).toHaveText('1');
+  await expect(page.locator('#memoryVersion')).toHaveText('v2');
 
   // Browser reload is the boundary that catches presentation-only fake state.
   await page.reload();
@@ -74,6 +78,7 @@ test('Story Universe persists creator-locked canon through the real runtime', as
   await expect(canonRow).toContainText('Nia Vale leads the expedition.');
   await expect(canonRow).toContainText('Editable canon');
   await expect(page.locator('#lockedCount')).toHaveText('0');
+  await expect(page.locator('#memoryVersion')).toHaveText('v3');
 
   await page.reload();
   await expect(page.locator('#pageStatus')).toContainText('Runtime connected');
@@ -91,6 +96,35 @@ test('Story Universe persists creator-locked canon through the real runtime', as
     locked: false,
     source: 'human'
   });
+
+  const projectMemoryResponse = await request.get(
+    `/api/memory/${encodeURIComponent(workspaceId)}/project`,
+    { headers }
+  );
+  expect(projectMemoryResponse.ok()).toBe(true);
+  const projectMemory = await projectMemoryResponse.json();
+  expect(projectMemory.version).toBe(3);
+  expect(projectMemory.snapshot.canon.anchor_count).toBe(1);
+  expect(projectMemory.snapshot.canon.anchors.character['protagonist.name'].value)
+    .toBe('Nia Vale leads the expedition.');
+
+  const historyResponse = await request.get(
+    `/api/memory/${encodeURIComponent(workspaceId)}/project/versions`,
+    { headers }
+  );
+  expect(historyResponse.ok()).toBe(true);
+  const history = await historyResponse.json();
+  expect(history.versions.map(item => item.version).slice(0, 3)).toEqual([3, 2, 1]);
+  expect(new Set(history.versions.slice(0, 3).map(item => item.memory_hash)).size).toBe(3);
+
+  const firstVersionResponse = await request.get(
+    `/api/memory/${encodeURIComponent(workspaceId)}/project/versions/1`,
+    { headers }
+  );
+  expect(firstVersionResponse.ok()).toBe(true);
+  const firstVersion = await firstVersionResponse.json();
+  expect(firstVersion.version).toBe(1);
+  expect(firstVersion.snapshot.canon.anchor_count).toBe(0);
 
   await page.goto(`/story_engine.html?workspace_id=${encodeURIComponent(workspaceId)}`);
   const universeLink = page.getByTestId('story-universe-link');

@@ -20,6 +20,12 @@ import {
   reviewSourceProposal,
   SOURCE_CANON_MAX_CHARS
 } from '../lib/sourceCanon.js';
+import {
+  getProjectMemory,
+  getProjectMemoryVersion,
+  listProjectMemoryVersions,
+  refreshProjectMemory
+} from '../lib/projectMemory.js';
 
 function respondError(res, error) {
   const notFound = /not found/i.test(error.message);
@@ -141,6 +147,38 @@ export default function memoryRoutes(router, db) {
     json(res, 200, { types: MEMORY_ENTITY_TYPES });
   });
 
+  router.get('/api/memory/:workspace_id/project', (req, res) => {
+    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
+    try {
+      json(res, 200, getProjectMemory(db, req.params.workspace_id));
+    } catch (error) {
+      respondError(res, error);
+    }
+  });
+
+  router.get('/api/memory/:workspace_id/project/versions', (req, res) => {
+    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
+    try {
+      json(res, 200, {
+        workspace_id: req.params.workspace_id,
+        versions: listProjectMemoryVersions(db, req.params.workspace_id, req.query.limit)
+      });
+    } catch (error) {
+      respondError(res, error);
+    }
+  });
+
+  router.get('/api/memory/:workspace_id/project/versions/:version', (req, res) => {
+    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
+    try {
+      const memory = getProjectMemoryVersion(db, req.params.workspace_id, req.params.version);
+      if (!memory) return json(res, 404, { error: 'Project memory version not found.' });
+      json(res, 200, memory);
+    } catch (error) {
+      respondError(res, error);
+    }
+  });
+
   router.get('/api/memory/:workspace_id/context', (req, res) => {
     if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
     try {
@@ -233,6 +271,7 @@ export default function memoryRoutes(router, db) {
       });
 
       const anchor = commit();
+      refreshProjectMemory(db, workspaceId, { reason: 'canon_updated' });
       json(res, 201, anchor);
     } catch (error) {
       respondError(res, error);
@@ -258,6 +297,7 @@ export default function memoryRoutes(router, db) {
         ...(req.body || {}),
         workspace_id: req.params.workspace_id
       });
+      refreshProjectMemory(db, req.params.workspace_id, { reason: 'source_analyzed' });
       json(res, 201, result);
     } catch (error) {
       respondError(res, error);
@@ -281,6 +321,7 @@ export default function memoryRoutes(router, db) {
         input.authority_grant = issueCanonAuthorityGrant(req, workspaceId);
       }
       const result = reviewSourceProposal(db, input);
+      refreshProjectMemory(db, workspaceId, { reason: 'source_proposal_reviewed' });
       json(res, 200, result);
     } catch (error) {
       respondError(res, error);
@@ -299,7 +340,16 @@ export default function memoryRoutes(router, db) {
   router.get('/api/memory/:workspace_id', (req, res) => {
     if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
     try {
-      json(res, 200, getMemorySnapshot(db, req.params.workspace_id));
+      const projectMemory = getProjectMemory(db, req.params.workspace_id);
+      json(res, 200, {
+        ...getMemorySnapshot(db, req.params.workspace_id),
+        project_memory: {
+          version: projectMemory.version,
+          memory_hash: projectMemory.memory_hash,
+          reason: projectMemory.reason,
+          created_at: projectMemory.created_at
+        }
+      });
     } catch (error) {
       respondError(res, error);
     }
@@ -309,6 +359,7 @@ export default function memoryRoutes(router, db) {
     if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
     try {
       const entity = createMemoryEntity(db, req.params.workspace_id, req.params.type, req.body || {});
+      refreshProjectMemory(db, req.params.workspace_id, { reason: 'memory_entity_created' });
       json(res, 201, entity);
     } catch (error) {
       respondError(res, error);
@@ -326,6 +377,7 @@ export default function memoryRoutes(router, db) {
         req.body || {}
       );
       if (!entity) return json(res, 404, { error: 'Memory entity not found.' });
+      refreshProjectMemory(db, req.params.workspace_id, { reason: 'memory_entity_updated' });
       json(res, 200, entity);
     } catch (error) {
       respondError(res, error);
@@ -342,6 +394,7 @@ export default function memoryRoutes(router, db) {
         req.params.entity_id
       );
       if (!deleted) return json(res, 404, { error: 'Memory entity not found.' });
+      refreshProjectMemory(db, req.params.workspace_id, { reason: 'memory_entity_deleted' });
       json(res, 200, { ok: true, deleted: true });
     } catch (error) {
       respondError(res, error);

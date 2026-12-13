@@ -8,6 +8,7 @@ import {
   upsertCreativeProfile,
   creativeProfileContext
 } from '../lib/creativeProfile.js';
+import { refreshProjectMemory } from '../lib/projectMemory.js';
 
 export default function creativeProfileRoutes(router, db) {
   router.get('/api/creative-profile/options', (req, res) => {
@@ -35,7 +36,11 @@ export default function creativeProfileRoutes(router, db) {
     if (!requireWorkspaceAccess(req, res, workspace_id)) return;
     try {
       const profile = upsertCreativeProfile(db, workspace_id, req.body || {});
-      json(res, 201, profile);
+      const projectMemory = refreshProjectMemory(db, workspace_id, { reason: 'creative_profile_created' });
+      json(res, 201, {
+        ...profile,
+        project_memory: { version: projectMemory.version, memory_hash: projectMemory.memory_hash }
+      });
     } catch (error) {
       const status = /not found/i.test(error.message) ? 404 : 400;
       json(res, status, { error: error.message });
@@ -47,7 +52,11 @@ export default function creativeProfileRoutes(router, db) {
     if (!requireWorkspaceAccess(req, res, workspace_id)) return;
     try {
       const profile = upsertCreativeProfile(db, workspace_id, req.body || {});
-      json(res, 200, profile);
+      const projectMemory = refreshProjectMemory(db, workspace_id, { reason: 'creative_profile_updated' });
+      json(res, 200, {
+        ...profile,
+        project_memory: { version: projectMemory.version, memory_hash: projectMemory.memory_hash }
+      });
     } catch (error) {
       const status = /not found/i.test(error.message) ? 404 : 400;
       json(res, status, { error: error.message });

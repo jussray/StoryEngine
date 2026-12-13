@@ -9,6 +9,7 @@ import { getChildrenBookProfile } from './childrenBookProfile.js';
 import { evaluateAudienceFit } from './audienceLens.js';
 import { evaluateWorkspace, persistDecision } from './decisionEngine.js';
 import { log } from '../models/eventModel.js';
+import { getProjectMemory, refreshProjectMemory } from './projectMemory.js';
 
 export const BLUEPRINT_TARGETS = Object.freeze([
   'picture_book',
@@ -269,6 +270,9 @@ function hydrateBlueprint(db, row) {
       stages.every(stage => candidate[stage]?.status === 'completed' && candidate[stage]?.passed === true) &&
       candidate.ooda_decision.action === 'NORMAL' && candidate.ooda_decision.readiness === 'READY' &&
       Number.isInteger(candidate.ooda_decision.state_version) && candidate.ooda_decision.state_version > 0 &&
+      Number.isInteger(candidate.project_memory?.version) && candidate.project_memory.version > 0 &&
+      typeof candidate.project_memory?.memory_hash === 'string' &&
+        candidate.project_memory.memory_hash.startsWith('sha256:') &&
       typeof candidate.ooda_decision.evidence_fingerprint === 'string' &&
         candidate.ooda_decision.evidence_fingerprint.startsWith('sha256:') &&
       typeof candidate.ooda_decision.decision_id === 'string' && candidate.ooda_decision.decision_id.length > 0 &&
@@ -287,12 +291,23 @@ function hydrateBlueprint(db, row) {
   const currentEvidenceFingerprint = currentDecision
     ? continuityEvidenceFingerprint(db, row.source_workspace_id, currentDecision.evidence.state_version)
     : null;
+  const currentProjectMemory = claimsReady && sourceMatches
+    ? getProjectMemory(db, row.source_workspace_id)
+    : null;
+  const currentProjectMemoryMatches = Boolean(currentProjectMemory) &&
+    gate?.project_memory?.version === currentProjectMemory.version &&
+    gate?.project_memory?.memory_hash === currentProjectMemory.memory_hash &&
+    recordedGate?.project_memory?.version === currentProjectMemory.version &&
+    recordedGate?.project_memory?.memory_hash === currentProjectMemory.memory_hash &&
+    blueprint.source_project_memory?.version === currentProjectMemory.version &&
+    blueprint.source_project_memory?.memory_hash === currentProjectMemory.memory_hash;
   const currentOodaMatches = oodaAllowsSeedConversion(currentDecision) &&
     gate?.ooda_decision?.state_version === currentDecision.evidence.state_version &&
     recordedGate?.ooda_decision?.state_version === currentDecision.evidence.state_version &&
     gate?.ooda_decision?.evidence_fingerprint === currentEvidenceFingerprint &&
     recordedGate?.ooda_decision?.evidence_fingerprint === currentEvidenceFingerprint;
-  if (claimsReady && !(sourceMatches && currentOodaMatches && validation.passed === true && hasCompletePhaseEvidence(gate) &&
+  if (claimsReady && !(sourceMatches && currentProjectMemoryMatches && currentOodaMatches &&
+      validation.passed === true && hasCompletePhaseEvidence(gate) &&
       hasCompletePhaseEvidence(recordedGate) &&
       gate.ooda_decision.decision_id === recordedGate.ooda_decision.decision_id &&
       gate.redteam_seed_check.challenged_at === recordedGate.redteam_seed_check.challenged_at)) {
@@ -304,8 +319,10 @@ function hydrateBlueprint(db, row) {
       validation: { ...validation, passed: false, status: 'requires_revalidation', seed_gate: blockedGate,
         findings: [...(Array.isArray(validation.findings) ? validation.findings : []), {
           severity: 'critical', code: !sourceMatches ? 'seed_source_revision_changed_or_unbound' :
+            !currentProjectMemoryMatches ? 'seed_project_memory_changed' :
             !currentOodaMatches ? 'seed_ooda_revalidation_required' : 'seed_phase_evidence_missing_or_inconsistent',
           message: !sourceMatches ? 'Rebuild the seed to validate the current manuscript and Creative Profile.' :
+            !currentProjectMemoryMatches ? 'Project memory changed after seed validation. Rebuild the seed against current canon and memory.' :
             !currentOodaMatches ? 'Resolve current OODA findings or changed continuity state, then rebuild the seed.' :
             'Rebuild the seed to obtain consistent Lindymode, OODA and Redteam phase receipts.'
         }] }
@@ -330,6 +347,11 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
   const chapters = Chapter.list(db, sourceWorkspaceId);
   const profile = creativeProfileContext(db, sourceWorkspaceId);
   const genome = buildStoryGenome(db, sourceWorkspaceId);
+  const sourceProjectMemory = getProjectMemory(db, sourceWorkspaceId);
+  const sourceMemoryReceipt = {
+    version: sourceProjectMemory.version,
+    memory_hash: sourceProjectMemory.memory_hash
+  };
   const sourceHash = seedSourceHash(story, chapters, profile);
   const fullText = sourceText(chapters);
   const lindymodeValidation = validateLindymodeSeed(profile, chapters);
@@ -353,6 +375,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
       version: Number(genome.version),
       genome_hash: genome.genome_hash
     },
+    source_project_memory: sourceMemoryReceipt,
     canon: genome,
     characters: extractNames(fullText).map(name => ({ name, source: 'heuristic', preserve: true })),
     beats: pageOrChapterBeats(chapters),
@@ -369,6 +392,7 @@ export function buildStoryBlueprint(db, sourceWorkspaceId) {
     required_order: ['book', 'lindymode_validation', 'ooda_decision', 'redteam_seed_check', 'conversion_ready'],
     status,
     source_hash: sourceHash,
+    project_memory: sourceMemoryReceipt,
     conversion_ready: status === 'conversion_ready',
     lindymode_validation: lindymodeValidation,
     ooda_decision: oodaDecision,
@@ -546,6 +570,7 @@ function conversionPlan(blueprint, targetMedium) {
       version: Number(blueprint.canon?.version || 0),
       genome_hash: blueprint.canon?.genome_hash || null
     },
+    source_project_memory: blueprint.source_project_memory || blueprint.seed_gate?.project_memory || null,
     length: selected.length,
     unit: selected.unit,
     structure: selected.structure,
@@ -578,6 +603,7 @@ function createConvertedWorkspace(db, blueprint, plan, targetMedium, ownership) 
     actor_id: ownership.actor_id,
     role: ownership.role || 'creator'
   });
+  refreshProjectMemory(db, targetWorkspaceId, { reason: 'derived_workspace_created' });
 
   upsertCreativeProfile(db, targetWorkspaceId, {
     story_vision: `Continue ${blueprint.title} into ${targetMedium} using seed blueprint ${blueprint.blueprint_id}.`,
@@ -617,6 +643,7 @@ function createConvertedWorkspace(db, blueprint, plan, targetMedium, ownership) 
     ...plan.validation_promises.map(item => `- ${item}`)
   ].join('\n');
   Chapter.create(db, targetWorkspaceId, { title: `${targetMedium.replaceAll('_', ' ')} continuation plan`, content, position: 0 });
+  refreshProjectMemory(db, targetWorkspaceId, { reason: 'derived_workspace_initialized' });
   return targetWorkspaceId;
 }
 
@@ -662,6 +689,10 @@ export function convertBlueprint(db, sourceWorkspaceId, targetMedium) {
       {
         check: 'source_genome_bound',
         passed: Boolean(plan.source_genome?.workspace_id && plan.source_genome?.version && plan.source_genome?.genome_hash)
+      },
+      {
+        check: 'source_project_memory_bound',
+        passed: Boolean(plan.source_project_memory?.version && plan.source_project_memory?.memory_hash)
       }
     ]
   };
@@ -683,7 +714,9 @@ export function convertBlueprint(db, sourceWorkspaceId, targetMedium) {
       target_medium: target,
       target_workspace_id: targetWorkspaceId,
       source_genome_version: plan.source_genome?.version || null,
-      source_genome_hash: plan.source_genome?.genome_hash || null
+      source_genome_hash: plan.source_genome?.genome_hash || null,
+      source_project_memory_version: plan.source_project_memory?.version || null,
+      source_project_memory_hash: plan.source_project_memory?.memory_hash || null
     }
   });
   log(db, {

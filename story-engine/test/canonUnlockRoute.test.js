@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 
 import memoryRoutes from '../routes/memory.js';
 import { getCanonAnchor, listCanonChanges } from '../lib/canonMemory.js';
@@ -23,16 +24,15 @@ test.after(() => {
 
 function makeDb() {
   const db = new DatabaseSync(':memory:');
-  db.exec(`CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    workspace_id TEXT NOT NULL,
-    mode TEXT,
-    event_type TEXT NOT NULL,
-    payload TEXT,
-    duration_ms INTEGER,
-    rollback INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER
-  )`);
+  db.exec(readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8'));
+  // Canon routes now persist a project-memory receipt. Seed real synthetic
+  // workspaces instead of relying on an events-only database.
+  for (const workspaceId of ["workspace-unlock-route"]) {
+    db.prepare('INSERT INTO stories (workspace_id, title, tenant_id, created_by_actor_id) VALUES (?, ?, ?, ?)')
+      .run(workspaceId, 'Canon authority fixture', 'canon-unlock-route-tenant', 'canon-unlock-route-human');
+    db.prepare('INSERT INTO workspace_memberships (workspace_id, tenant_id, actor_id, role, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(workspaceId, 'canon-unlock-route-tenant', 'canon-unlock-route-human', 'creator', 1);
+  }
   return db;
 }
 

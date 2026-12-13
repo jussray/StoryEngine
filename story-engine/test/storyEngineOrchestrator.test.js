@@ -72,6 +72,24 @@ test('one Story Engine request creates workspace, profile, Ghost plan, Lindymode
   const story = db.prepare('SELECT tenant_id, created_by_actor_id FROM stories WHERE workspace_id=?').get(run.workspace_id);
   assert.equal(story.tenant_id, TEST_IDENTITY.tenant_id);
   assert.equal(story.created_by_actor_id, TEST_IDENTITY.actor_id);
+  const initialMemory = db.prepare(
+    'SELECT version, reason, memory_hash, snapshot_json FROM project_memory_versions WHERE workspace_id=? ORDER BY version DESC LIMIT 1'
+  ).get(run.workspace_id);
+  assert.equal(Number(initialMemory.version), 3);
+  assert.equal(initialMemory.reason, 'lindymode_initialized');
+  assert.match(initialMemory.memory_hash, /^sha256:/);
+  const initialSnapshot = JSON.parse(initialMemory.snapshot_json);
+  assert.equal(initialSnapshot.creative_profile.audience, 'middle_grade');
+  assert.equal(initialSnapshot.creative_profile.medium, 'book');
+  assert.equal(initialSnapshot.continuity.state.version, 1);
+  assert.deepEqual(
+    db.prepare('SELECT version FROM project_memory_versions WHERE workspace_id=? ORDER BY version DESC').all(run.workspace_id).map(row => Number(row.version)),
+    [3, 2, 1]
+  );
+  const creativeStage = run.stages.find(stage => stage.stage === 'creative_profile');
+  const lindymodeStage = run.stages.find(stage => stage.stage === 'lindymode');
+  assert.equal(creativeStage.details.project_memory.version, 2);
+  assert.equal(lindymodeStage.details.project_memory.version, 3);
 
   const brain = storyEngineBrainSnapshot(db);
   assert.equal(brain.active_count, 1);
@@ -220,5 +238,52 @@ test('Anthropic spending limit blocks autonomous runtime without becoming a fail
     globalThis.fetch = priorFetch;
     if (priorAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = priorAnthropic;
+  }
+});
+
+
+test('Story Memory stage persists a project-memory checkpoint after runtime completes', async () => {
+  const db = createDb();
+  try {
+    const started = await startStoryEngineRun(db, {
+      story_vision: 'Write a compact adventure about a cartographer who remembers lost roads.',
+      medium: 'book',
+      audience: 'adult',
+      story_kind: 'adventure',
+      emotional_effect: 'wonder',
+      estimated_cost: 0,
+      ...TEST_IDENTITY
+    });
+
+    db.prepare(`
+      UPDATE runtime_dispatch_queue
+      SET status='completed', run_id='runtime-memory-proof', completed_at=?
+      WHERE dispatch_id=?
+    `).run(Date.now(), started.dispatch_id);
+
+    const resumed = await getStoryEngineRun(db, started.run_id);
+    const memoryStage = resumed.stages.filter(stage => stage.stage === 'story_memory').at(-1);
+
+    assert.ok(memoryStage);
+    assert.equal(memoryStage.status, 'completed');
+    assert.equal(resumed.memory_changes.length, 1);
+    assert.equal(resumed.memory_changes[0].type, 'project_memory');
+    assert.equal(resumed.memory_changes[0].action, 'checkpointed');
+    assert.ok(resumed.memory_changes[0].version >= 1);
+    assert.match(resumed.memory_changes[0].memory_hash, /^sha256:/);
+    assert.equal(memoryStage.details.project_memory.version, resumed.memory_changes[0].version);
+    assert.equal(memoryStage.details.project_memory.memory_hash, resumed.memory_changes[0].memory_hash);
+
+    const persisted = db.prepare(`
+      SELECT version, memory_hash
+      FROM project_memory_versions
+      WHERE workspace_id=?
+      ORDER BY version DESC
+      LIMIT 1
+    `).get(started.workspace_id);
+    assert.equal(Number(persisted.version), resumed.memory_changes[0].version);
+    assert.equal(persisted.memory_hash, resumed.memory_changes[0].memory_hash);
+  } finally {
+    db.close();
   }
 });

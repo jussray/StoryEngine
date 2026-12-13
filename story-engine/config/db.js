@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import '../lib/sqliteTransaction.js';
+import { migrateProjectMemoryRecurrence } from '../db/migrateProjectMemoryRecurrence.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const configuredDbPath = String(process.env.L99_DB_PATH || '').trim();
@@ -63,6 +64,7 @@ ensureColumn('business_metric_observations', 'condition', "TEXT NOT NULL DEFAULT
 ensureColumn('business_metric_observations', 'published_at', 'INTEGER');
 ensureColumn('business_metric_observations', 'measurement_window_hours', 'REAL CHECK(measurement_window_hours IS NULL OR measurement_window_hours > 0)');
 
+migrateProjectMemoryRecurrence(db);
 db.exec(schemaIndexes);
 
 db.exec(`

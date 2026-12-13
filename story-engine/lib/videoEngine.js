@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ensureArtifactSchema } from './artifactValidation.js';
 import { log } from '../models/eventModel.js';
+import { getProjectMemory } from './projectMemory.js';
 import { compileShotDirection, shotCommandFor } from './shotGrammar.js';
 import {
   LEGACY_VIDEO_MODE_ALIASES,
@@ -213,6 +214,7 @@ export function buildStoryVideoBlueprint(db, input = {}) {
 
   const story = db.prepare('SELECT * FROM stories WHERE workspace_id=?').get(workspaceId);
   if (!story) throw new Error('Workspace not found.');
+  const projectMemory = getProjectMemory(db, workspaceId);
   const chapters = db.prepare(`SELECT id,workspace_id,chapter_id,title,content,text,position,updated_at FROM chapters WHERE workspace_id=? ORDER BY position,id`).all(workspaceId);
   const characters = charactersFor(db, workspaceId);
   const names = characters.map(item => item.name).filter(Boolean);
@@ -245,6 +247,10 @@ export function buildStoryVideoBlueprint(db, input = {}) {
     blueprint_id: `video_blueprint_${randomUUID()}`,
     workspace_id: workspaceId,
     source_revision_id: revisionFor(story, chapters, characters),
+    project_memory: {
+      version: projectMemory.version,
+      memory_hash: projectMemory.memory_hash
+    },
     title: `${story.title} — ${look.style_contract.label} / ${look.mode_contract.label}`,
     target_mode: look.mode,
     target_mode_label: look.mode_contract.label,

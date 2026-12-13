@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path';
 import { ensureArtifactSchema } from './artifactValidation.js';
 import { log } from '../models/eventModel.js';
 import { VIDEO_VISUAL_STYLES } from './visualStyleCatalog.js';
+import { getProjectMemory } from './projectMemory.js';
 
 export const IMAGE_PURPOSES = Object.freeze(['book_cover', 'story_image']);
 export const IMAGE_ASPECT_RATIOS = Object.freeze(['2:3', '3:2', '1:1', '16:9', '9:16']);
@@ -117,10 +118,57 @@ export function ensureImageEngineSchema(db) {
   }
 }
 
-export function imageFingerprint({ workspace_id, purpose, visual_style, prompt, negative_prompt, provider_model, aspect_ratio }) {
+export function imageFingerprint({
+  workspace_id, purpose, visual_style, prompt, negative_prompt,
+  provider_model, aspect_ratio, project_memory_hash
+}) {
   return createHash('sha256')
-    .update(JSON.stringify([workspace_id, purpose, visual_style, prompt, negative_prompt, provider_model, aspect_ratio]))
+    .update(JSON.stringify([
+      workspace_id, purpose, visual_style, prompt, negative_prompt,
+      provider_model, aspect_ratio, project_memory_hash || null
+    ]))
     .digest('hex');
+}
+
+function projectMemoryPromptContext(projectMemory) {
+  const snapshot = projectMemory?.snapshot || {};
+  const entities = snapshot.entities || {};
+  const cues = [];
+
+  for (const character of (entities.characters || []).slice(0, 6)) {
+    const traits = Array.isArray(character.traits)
+      ? character.traits.map(item => text(item)).filter(Boolean).slice(0, 8)
+      : [];
+    const appearance = text(
+      character.data?.appearance ||
+      character.data?.description ||
+      character.data?.visual_description
+    );
+    const details = [
+      traits.length ? `traits: ${traits.join(', ')}` : '',
+      appearance ? `appearance: ${appearance}` : ''
+    ].filter(Boolean).join(' — ');
+    cues.push(`Character: ${text(character.name, character.char_id)}${character.role ? ` (${character.role})` : ''}${details ? ` — ${details}` : ''}`);
+  }
+  for (const location of (entities.locations || []).slice(0, 4)) {
+    cues.push(`Location: ${text(location.name, location.loc_id)}${location.description ? ` — ${location.description}` : ''}`);
+  }
+  for (const lore of (entities.lore || []).filter(item => Number(item.canonical || 0) === 1).slice(0, 5)) {
+    cues.push(`Canon: ${text(lore.title, lore.category)}${lore.content ? ` — ${lore.content}` : ''}`);
+  }
+
+  const anchors = snapshot.canon?.anchors || {};
+  for (const [anchorType, values] of Object.entries(anchors)) {
+    for (const [key, anchor] of Object.entries(values || {})) {
+      if (!anchor?.value) continue;
+      cues.push(`Canon ${anchorType} ${key}: ${anchor.value}`);
+      if (cues.length >= 18) break;
+    }
+    if (cues.length >= 18) break;
+  }
+
+  if (!cues.length) return '';
+  return `Project memory constraints: ${cues.join(' | ')}`.slice(0, 1400);
 }
 
 export function buildImagePrompt(db, input = {}) {
@@ -136,14 +184,30 @@ export function buildImagePrompt(db, input = {}) {
   const aspectRatio = text(input.aspect_ratio, purpose === 'book_cover' ? '2:3' : '16:9');
   if (!IMAGE_ASPECT_RATIOS.includes(aspectRatio)) throw new Error('Unsupported aspect ratio.');
 
+  const projectMemory = getProjectMemory(db, workspaceId);
   const subject = text(input.prompt) || (purpose === 'book_cover'
     ? `Book cover art for "${story.title}"${story.genre ? `, a ${story.genre} book` : ''}. ${story.pitch || ''} Cover composition with clean negative space at the top for the title, no text, no letters, no watermark.`
     : `A scene from "${story.title}". ${story.pitch || ''}`);
-  const prompt = style
+  const memoryContext = projectMemoryPromptContext(projectMemory);
+  const styled = style
     ? `${subject} Style: ${style.language}. Palette: ${style.palette}.`
     : subject;
+  const prompt = memoryContext ? `${styled} ${memoryContext}` : styled;
   const negative = [...(style?.negative || []), text(input.negative_prompt)].filter(Boolean).join(', ');
-  return { workspace_id: workspaceId, story, purpose, visual_style: visualStyle, style_contract: style || null, aspect_ratio: aspectRatio, prompt, negative_prompt: negative };
+  return {
+    workspace_id: workspaceId,
+    story,
+    purpose,
+    visual_style: visualStyle,
+    style_contract: style || null,
+    aspect_ratio: aspectRatio,
+    prompt,
+    negative_prompt: negative,
+    project_memory: {
+      version: projectMemory.version,
+      memory_hash: projectMemory.memory_hash
+    }
+  };
 }
 
 function hydrate(row) {
@@ -180,7 +244,8 @@ export function createImageGenerationJob(db, input = {}) {
   const fingerprint = imageFingerprint({
     workspace_id: built.workspace_id, purpose: built.purpose, visual_style: built.visual_style,
     prompt: built.prompt, negative_prompt: built.negative_prompt,
-    provider_model: providerModel, aspect_ratio: built.aspect_ratio
+    provider_model: providerModel, aspect_ratio: built.aspect_ratio,
+    project_memory_hash: built.project_memory.memory_hash
   });
   const existing = db.prepare('SELECT * FROM story_image_jobs WHERE fingerprint=?').get(fingerprint);
   if (existing) {
@@ -189,8 +254,9 @@ export function createImageGenerationJob(db, input = {}) {
   }
   const jobId = `image_job_${randomUUID()}`;
   const now = Date.now();
-  const insert = db.prepare(`INSERT INTO story_image_jobs (job_id,workspace_id,purpose,visual_style,prompt,negative_prompt,aspect_ratio,provider,provider_model,provider_prediction_id,fingerprint,status,attempt_count,submission_contract,max_cost_usd,estimated_cost_usd,actual_cost_usd,artifact_id,storage_path,content_hash,provider_output_url,error_json,receipt_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,'queued',0,1,?,?,NULL,NULL,NULL,NULL,NULL,'{}','{}',?,?) ON CONFLICT(fingerprint) DO NOTHING`)
-    .run(jobId, built.workspace_id, built.purpose, built.visual_style, built.prompt, built.negative_prompt, built.aspect_ratio, 'replicate', providerModel, fingerprint, maxCost, estimated, now, now);
+  const initialReceipt = JSON.stringify({ project_memory: built.project_memory });
+  const insert = db.prepare(`INSERT INTO story_image_jobs (job_id,workspace_id,purpose,visual_style,prompt,negative_prompt,aspect_ratio,provider,provider_model,provider_prediction_id,fingerprint,status,attempt_count,submission_contract,max_cost_usd,estimated_cost_usd,actual_cost_usd,artifact_id,storage_path,content_hash,provider_output_url,error_json,receipt_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,'queued',0,1,?,?,NULL,NULL,NULL,NULL,NULL,'{}',?,?,?) ON CONFLICT(fingerprint) DO NOTHING`)
+    .run(jobId, built.workspace_id, built.purpose, built.visual_style, built.prompt, built.negative_prompt, built.aspect_ratio, 'replicate', providerModel, fingerprint, maxCost, estimated, initialReceipt, now, now);
   if (!insert.changes) return { ...hydrate(db.prepare('SELECT * FROM story_image_jobs WHERE fingerprint=?').get(fingerprint)), reused: true };
   log(db, { workspace_id: built.workspace_id, mode: 'image_engine', event_type: 'image.job.created', payload: { job_id: jobId, fingerprint, purpose: built.purpose, visual_style: built.visual_style, provider_model: providerModel, estimated_cost_usd: estimated } });
   return { ...getImageGenerationJob(db, jobId), reused: false };
@@ -384,6 +450,7 @@ export async function pollImageGenerationJob(db, jobId, deps = {}) {
   const artifactId = `artifact_${randomUUID()}`;
   const now = Date.now();
   const receipt = {
+    ...safeJson(job.receipt_json, {}),
     provider: 'replicate',
     provider_model: job.provider_model,
     provider_prediction_id: job.provider_prediction_id,

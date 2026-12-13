@@ -10,6 +10,7 @@ import * as Chapter from '../models/chapterModel.js';
 import { upsertState } from '../models/lindymodeModel.js';
 import { upsertCreativeProfile, creativeProfileContext } from '../lib/creativeProfile.js';
 import { buildStoryGenome, getStoryGenome } from '../lib/storyGenome.js';
+import { createMemoryEntity } from '../lib/memoryEngine.js';
 import {
   BLUEPRINT_TARGETS,
   buildStoryBlueprint,
@@ -77,6 +78,9 @@ test('a children book becomes a seed-gated story blueprint', () => {
   assert.equal(blueprint.blueprint.seed_gate.ooda_decision.passed, true);
   assert.equal(blueprint.blueprint.seed_gate.redteam_seed_check.passed, true);
   assert.equal(blueprint.blueprint.seed_gate.conversion_ready, true);
+  assert.ok(blueprint.blueprint.source_project_memory.version >= 1);
+  assert.match(blueprint.blueprint.source_project_memory.memory_hash, /^sha256:/);
+  assert.deepEqual(blueprint.blueprint.seed_gate.project_memory, blueprint.blueprint.source_project_memory);
   assert.equal(blueprint.blueprint.developmental_profile.age_band, 'about 5');
   assert.equal(blueprint.blueprint.proof.validated_seed_source, true);
   assert.equal(blueprint.blueprint.beats.length, 2);
@@ -110,8 +114,14 @@ test('a seed-gated book blueprint converts into a YouTube Short workspace with s
   assert.equal(conversion.conversion.source_genome.workspace_id, workspaceId);
   assert.ok(conversion.conversion.source_genome.version >= 1);
   assert.match(conversion.conversion.source_genome.genome_hash, /^sha256:[0-9a-f]{64}$/);
+  assert.ok(conversion.conversion.source_project_memory.version >= 1);
+  assert.match(conversion.conversion.source_project_memory.memory_hash, /^sha256:/);
   assert.equal(
     conversion.validation.checks.some(check => check.check === 'source_genome_bound' && check.passed),
+    true
+  );
+  assert.equal(
+    conversion.validation.checks.some(check => check.check === 'source_project_memory_bound' && check.passed),
     true
   );
 
@@ -132,6 +142,15 @@ test('a seed-gated book blueprint converts into a YouTube Short workspace with s
   const derived = Story.get(db, conversion.target_workspace_id);
   assert.equal(derived.tenant_id, TEST_IDENTITY.tenant_id);
   assert.equal(derived.created_by_actor_id, TEST_IDENTITY.actor_id);
+  const derivedMemory = db.prepare(`
+    SELECT version, reason, memory_hash
+    FROM project_memory_versions
+    WHERE workspace_id=?
+    ORDER BY version DESC
+  `).all(conversion.target_workspace_id);
+  assert.deepEqual(derivedMemory.map(item => Number(item.version)), [2, 1]);
+  assert.deepEqual(derivedMemory.map(item => item.reason), ['derived_workspace_initialized', 'derived_workspace_created']);
+  assert.notEqual(derivedMemory[0].memory_hash, derivedMemory[1].memory_hash);
 
   const targetProfile = creativeProfileContext(db, conversion.target_workspace_id);
   assert.equal(targetProfile.audience, 'eli5');
@@ -455,4 +474,93 @@ test('resolved incident history cannot resurrect an old conversion approval with
       originalGate.ooda_decision.evidence_fingerprint
     );
   } finally { db.close(); }
+});
+
+
+test('project memory changes invalidate a validated seed until the blueprint is rebuilt', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const original = buildStoryBlueprint(db, workspaceId);
+    const originalMemory = original.blueprint.source_project_memory;
+    assert.equal(original.validation.passed, true);
+
+    createMemoryEntity(db, workspaceId, 'lore', {
+      lore_id: 'memory-law',
+      category: 'world_rule',
+      title: 'Rain remembers kindness',
+      content: 'Rain only answers when the cloud acts with care.',
+      canonical: 1
+    });
+
+    const stale = getBlueprintContinuationOptions(db, workspaceId);
+    assert.equal(stale.seed_gate.status, 'requires_revalidation');
+    assert.deepEqual(stale.options, []);
+    assert.throws(
+      () => convertBlueprint(db, workspaceId, 'youtube_short'),
+      /Seed is not conversion-ready/
+    );
+
+    const stored = db.prepare(
+      'SELECT validation_json FROM story_blueprints WHERE source_workspace_id=?'
+    ).get(workspaceId);
+    const validation = JSON.parse(stored.validation_json);
+    assert.equal(validation.passed, true);
+
+    const rebuilt = buildStoryBlueprint(db, workspaceId);
+    assert.equal(rebuilt.validation.passed, true);
+    assert.ok(rebuilt.blueprint.source_project_memory.version > originalMemory.version);
+    assert.notEqual(rebuilt.blueprint.source_project_memory.memory_hash, originalMemory.memory_hash);
+
+    const conversion = convertBlueprint(db, workspaceId, 'youtube_short');
+    assert.deepEqual(
+      conversion.conversion.source_project_memory,
+      rebuilt.blueprint.source_project_memory
+    );
+  } finally {
+    db.close();
+  }
+});
+
+
+test('legacy validated Blueprint without a project-memory receipt requires one explicit rebuild', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createValidatedBook(db);
+    const built = buildStoryBlueprint(db, workspaceId);
+    assert.equal(built.validation.passed, true);
+
+    const row = db.prepare(
+      'SELECT blueprint_json, validation_json FROM story_blueprints WHERE source_workspace_id=?'
+    ).get(workspaceId);
+    const blueprint = JSON.parse(row.blueprint_json);
+    const validation = JSON.parse(row.validation_json);
+    delete blueprint.source_project_memory;
+    delete blueprint.seed_gate.project_memory;
+    delete validation.seed_gate.project_memory;
+    db.prepare(`
+      UPDATE story_blueprints
+      SET blueprint_json=?, validation_json=?
+      WHERE source_workspace_id=?
+    `).run(JSON.stringify(blueprint), JSON.stringify(validation), workspaceId);
+
+    const stale = getBlueprintContinuationOptions(db, workspaceId);
+    assert.equal(stale.seed_gate.status, 'requires_revalidation');
+    assert.deepEqual(stale.options, []);
+    assert.throws(
+      () => convertBlueprint(db, workspaceId, 'youtube_short'),
+      /Seed is not conversion-ready/
+    );
+
+    const rebuilt = buildStoryBlueprint(db, workspaceId);
+    assert.equal(rebuilt.validation.passed, true);
+    assert.ok(rebuilt.blueprint.source_project_memory.version >= 1);
+    assert.match(rebuilt.blueprint.source_project_memory.memory_hash, /^sha256:/);
+    assert.deepEqual(
+      rebuilt.blueprint.seed_gate.project_memory,
+      rebuilt.blueprint.source_project_memory
+    );
+  } finally {
+    db.close();
+  }
 });

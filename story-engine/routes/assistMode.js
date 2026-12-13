@@ -11,6 +11,7 @@ import {
   recordAssistContribution,
   listAssistContributions
 } from '../lib/assistMode.js';
+import { refreshProjectMemory } from '../lib/projectMemory.js';
 
 export default function assistModeRoutes(router, db) {
   router.get('/api/assist/options', (req, res) => {
@@ -62,8 +63,14 @@ export default function assistModeRoutes(router, db) {
   router.put('/api/workspaces/:workspace_id/assist', (req, res) => {
     const { workspace_id } = req.params;
     if (!requireWorkspaceAccess(req, res, workspace_id)) return;
-    try { json(res, 200, setWorkspaceAssist(db, workspace_id, req.body || {})); }
-    catch (error) { json(res, 400, { error: error.message }); }
+    try {
+      const profile = setWorkspaceAssist(db, workspace_id, req.body || {});
+      const projectMemory = refreshProjectMemory(db, workspace_id, { reason: 'assist_authority_updated' });
+      json(res, 200, {
+        ...profile,
+        project_memory: { version: projectMemory.version, memory_hash: projectMemory.memory_hash }
+      });
+    } catch (error) { json(res, 400, { error: error.message }); }
   });
 
   router.get('/api/workspaces/:workspace_id/assist/contributions', (req, res) => {

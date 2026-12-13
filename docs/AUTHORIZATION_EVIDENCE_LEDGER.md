@@ -121,7 +121,10 @@ Routes with explicit authorization checks in place:
 - `GET /api/story/:workspace_id` — Path param check
 - `PUT /api/story/:workspace_id` — Path param check
 
-### Memory Routes (13/13 - ALL VERIFIED)
+### Memory Routes (16/16 - SOURCE GUARDED; #210 EXACT-HEAD VERIFICATION REQUIRED FOR 3 ADDITIONS)
+- `GET /api/memory/:workspace_id/project` — Path param check; foreign workspace denied before lazy bootstrap
+- `GET /api/memory/:workspace_id/project/versions` — Path param check; foreign workspace denied before history read
+- `GET /api/memory/:workspace_id/project/versions/:version` — Path param check; foreign workspace denied before historical snapshot read
 - `GET /api/memory/:workspace_id` — Path param check
 - `GET /api/memory/:workspace_id/:type` — Path param check
 - `POST /api/memory/:workspace_id/:type` — Path param check

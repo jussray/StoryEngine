@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getProjectMemory } from '../lib/projectMemory.js';
 
 test('startup upgrades a legacy persistent database before creating new indexes', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'l99-legacy-db-'));
@@ -106,6 +107,16 @@ test('startup upgrades a legacy persistent database before creating new indexes'
     const story = db.prepare("SELECT workspace_id, title, pitch FROM stories WHERE workspace_id = 'legacy-workspace'").get();
     assert.equal(story?.title, 'Preserve Me');
     assert.equal(story?.pitch, 'existing production row');
+
+    assert.ok(
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'project_memory_versions'").get(),
+      'expected project-memory ledger table after additive startup upgrade'
+    );
+    const legacyMemory = getProjectMemory(db, 'legacy-workspace');
+    assert.equal(legacyMemory.version, 1);
+    assert.equal(legacyMemory.reason, 'lazy_bootstrap');
+    assert.equal(legacyMemory.snapshot.story.title, 'Preserve Me');
+    assert.match(legacyMemory.memory_hash, /^sha256:/);
 
     const diff = db.prepare("SELECT old_value, new_value, source FROM memory_diffs WHERE workspace_id = 'legacy-workspace'").get();
     assert.equal(diff?.old_value, 'Old');

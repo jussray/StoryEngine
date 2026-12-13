@@ -9,6 +9,8 @@ import * as Story from '../models/storyModel.js';
 import * as Chapter from '../models/chapterModel.js';
 import { upsertState } from '../models/lindymodeModel.js';
 import { upsertCreativeProfile } from '../lib/creativeProfile.js';
+import { buildStoryBlueprint } from '../lib/storyBlueprint.js';
+import { createMemoryEntity } from '../lib/memoryEngine.js';
 import { buildIpSeed, getIpSeed, ipSeedOverview, proposeSeedUpdate } from '../lib/ipSeedMemoryGraph.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -58,6 +60,8 @@ test('IP Seed builds a living memory graph from a validated blueprint', () => {
   assert.equal(seed.source_workspace_id, workspaceId);
   assert.ok(seed.seed_id.startsWith('seed_'));
   assert.ok(seed.seed.seed_version.startsWith('seed:v'));
+  assert.ok(seed.seed.project_memory.version >= 1);
+  assert.match(seed.seed.project_memory.memory_hash, /^sha256:/);
   assert.ok(seed.nodes.some(node => node.node_type === 'story'));
   assert.ok(seed.nodes.some(node => node.node_type === 'character'));
   assert.ok(seed.nodes.some(node => node.node_type === 'emotional_beat'));
@@ -109,4 +113,45 @@ test('IP Seed persists only resolvable edge endpoints', () => {
     assert.ok(persistedNodeIds.has(edge.to_node_id), 'edge target ID must exist');
   }
   db.close();
+});
+
+
+test('IP Seed version advances when an explicitly rebuilt Blueprint binds new project memory', () => {
+  const db = createDb();
+  try {
+    const workspaceId = createBook(db);
+    const first = buildIpSeed(db, workspaceId);
+    const firstVersion = first.seed_version;
+    const firstMemory = first.seed.project_memory;
+
+    createMemoryEntity(db, workspaceId, 'lore', {
+      lore_id: 'rain-law',
+      category: 'world_rule',
+      title: 'Kind rain',
+      content: 'Rain strengthens the garden only when Cloud acts with care.',
+      canonical: 1
+    });
+
+    const rebuiltBlueprint = buildStoryBlueprint(db, workspaceId);
+    assert.equal(rebuiltBlueprint.validation.passed, true);
+    assert.notEqual(
+      rebuiltBlueprint.blueprint.source_project_memory.memory_hash,
+      firstMemory.memory_hash
+    );
+
+    const second = buildIpSeed(db, workspaceId);
+    assert.equal(second.seed_id, first.seed_id);
+    assert.notEqual(second.seed_version, firstVersion);
+    assert.notEqual(second.seed.project_memory.memory_hash, firstMemory.memory_hash);
+    assert.equal(
+      second.seed.project_memory.memory_hash,
+      rebuiltBlueprint.blueprint.source_project_memory.memory_hash
+    );
+
+    const recordedVersions = second.versions.map(item => item.seed_version);
+    assert.ok(recordedVersions.includes(firstVersion));
+    assert.ok(recordedVersions.includes(second.seed_version));
+  } finally {
+    db.close();
+  }
 });

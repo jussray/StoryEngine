@@ -258,6 +258,17 @@ CREATE TABLE IF NOT EXISTS story_genome_versions (
   created_at INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000),
   UNIQUE(workspace_id, version)
 );
+CREATE TABLE IF NOT EXISTS project_memory_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  memory_hash TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT 'refresh',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch('now') * 1000),
+  UNIQUE(workspace_id, version)
+);
+
 CREATE TABLE IF NOT EXISTS memory_characters (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   workspace_id TEXT NOT NULL,
@@ -428,6 +439,7 @@ CREATE TABLE IF NOT EXISTS compacted_event_episodes (
   UNIQUE(correlation_id, first_event_at, last_event_at)
 );
 
+CREATE INDEX IF NOT EXISTS idx_project_memory_workspace_version ON project_memory_versions(workspace_id, version DESC);
 CREATE INDEX IF NOT EXISTS idx_workspace_memberships_actor ON workspace_memberships(tenant_id, actor_id, workspace_id);
 CREATE INDEX IF NOT EXISTS idx_stories_tenant ON stories(tenant_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_business_metrics_workspace_time ON business_metric_observations(workspace_id, observed_at DESC);

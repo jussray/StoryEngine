@@ -10,6 +10,7 @@ import { evaluateOperatorConstraint } from './operatorProfile.js';
 import { generateStoryArtifact, validateArtifactWithPlaywright } from './artifactValidation.js';
 import { writeRunSummary } from './runSummary.js';
 import { draftStoryUnit, ghostCommandOptions } from './ghostWriter.js';
+import { refreshProjectMemory } from './projectMemory.js';
 
 export const PIPELINE_STAGES = Object.freeze([
   'story_engine',
@@ -309,6 +310,7 @@ export async function startStoryEngineRun(db, input = {}) {
     actor_id: input.actor_id,
     role: input.role || 'creator'
   });
+  refreshProjectMemory(db, workspaceId, { reason: 'story_engine_workspace_created' });
   const now = Date.now();
   db.prepare(`
     INSERT INTO story_engine_runs (
@@ -322,14 +324,22 @@ export async function startStoryEngineRun(db, input = {}) {
     setStage(db, runId, workspaceId, 'intent_parser', 'completed', `Intent resolved as ${intent.medium} for ${intent.audience}.`, intent);
 
     const profile = upsertCreativeProfile(db, workspaceId, intent);
-    setStage(db, runId, workspaceId, 'creative_profile', 'completed', 'Creative contract resolved.', { profile_id: profile.profile_id, version: profile.version });
+    const profileMemory = refreshProjectMemory(db, workspaceId, { reason: 'creative_profile_resolved' });
+    setStage(db, runId, workspaceId, 'creative_profile', 'completed', 'Creative contract resolved.', {
+      profile_id: profile.profile_id,
+      version: profile.version,
+      project_memory: { version: profileMemory.version, memory_hash: profileMemory.memory_hash }
+    });
 
     const ghostPlan = await buildGhostPlan(runId, intent, profile);
     db.prepare('UPDATE story_engine_runs SET ghost_plan_json=? WHERE run_id=?').run(JSON.stringify(ghostPlan), runId);
     setStage(db, runId, workspaceId, 'ghost', 'completed', 'Ghost drafted, Blader revised, and detector scoring completed.', { ...ghostPlan, draft: { ...ghostPlan.draft, draft_unit: '[stored in ghost_plan_json]' } });
 
     ensureLindymodeState(db, workspaceId, intent, ghostPlan);
-    setStage(db, runId, workspaceId, 'lindymode', 'completed', 'Lindymode established creative context and canonical starting state.');
+    const lindymodeMemory = refreshProjectMemory(db, workspaceId, { reason: 'lindymode_initialized' });
+    setStage(db, runId, workspaceId, 'lindymode', 'completed', 'Lindymode established creative context and canonical starting state.', {
+      project_memory: { version: lindymodeMemory.version, memory_hash: lindymodeMemory.memory_hash }
+    });
 
     const decision = persistDecision(db, evaluateWorkspace(db, workspaceId));
     db.prepare('UPDATE story_engine_runs SET ooda_decision_json=? WHERE run_id=?').run(JSON.stringify(decision), runId);
@@ -398,9 +408,22 @@ export async function resumeStoryEngineRun(db, runId) {
   }
 
   setStage(db, runId, run.workspace_id, 'runtime', 'completed', 'Runtime execution completed.', { dispatch_id: dispatch.dispatch_id, runtime_run_id: dispatch.run_id });
-  const memoryChanges = [{ type: 'canonical_state', action: 'confirmed', workspace_id: run.workspace_id }];
+  const projectMemory = refreshProjectMemory(db, run.workspace_id, { reason: 'story_engine_runtime_completed' });
+  const memoryChanges = [{
+    type: 'project_memory',
+    action: 'checkpointed',
+    workspace_id: run.workspace_id,
+    version: projectMemory.version,
+    memory_hash: projectMemory.memory_hash
+  }];
   db.prepare('UPDATE story_engine_runs SET memory_changes_json=? WHERE run_id=?').run(JSON.stringify(memoryChanges), runId);
-  setStage(db, runId, run.workspace_id, 'story_memory', 'completed', 'Story Memory checkpoint recorded.', { changes: memoryChanges });
+  setStage(db, runId, run.workspace_id, 'story_memory', 'completed', 'Story Memory checkpoint recorded.', {
+    changes: memoryChanges,
+    project_memory: {
+      version: projectMemory.version,
+      memory_hash: projectMemory.memory_hash
+    }
+  });
 
   const learning = [{ lesson: 'Unified pipeline completed runtime without bypassing operator constraints.', source: 'story_engine_run' }];
   db.prepare('UPDATE story_engine_runs SET learning_json=? WHERE run_id=?').run(JSON.stringify(learning), runId);

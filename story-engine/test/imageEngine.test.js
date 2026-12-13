@@ -16,6 +16,7 @@ import {
   pollImageGenerationJob,
   submitImageGenerationJob
 } from '../lib/imageEngine.js';
+import { createMemoryEntity, updateMemoryEntity } from '../lib/memoryEngine.js';
 
 const schema = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
 const PNG_BYTES = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
@@ -81,19 +82,116 @@ function fakeReplicate({ pollScript = ['succeeded'], downloadFails = false } = {
   return { fetchImpl, calls };
 }
 
-test('cover job composes its prompt from the story and the canon style contract', () => {
+test('cover job composes its prompt from the story, project memory, and canon style contract', () => {
   const db = fixtureDb();
   try {
+    createMemoryEntity(db, 'workspace_image_test', 'characters', {
+      char_id: 'mina',
+      name: 'Mina Vale',
+      role: 'protagonist',
+      traits: ['yellow raincoat', 'brass lantern'],
+      data_json: {
+        appearance: 'A freckled child with dark curls and storm-bright eyes.'
+      }
+    });
     const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'book_cover', visual_style: 'sunset_lotus' });
     assert.equal(job.status, 'queued');
     assert.equal(job.reused, false);
     assert.match(job.prompt, /The Lantern Door/);
+    assert.match(job.prompt, /Mina Vale/);
+    assert.match(job.prompt, /yellow raincoat/);
+    assert.match(job.prompt, /brass lantern/);
+    assert.match(job.prompt, /freckled child/);
+    assert.match(job.prompt, /Project memory constraints/);
+    assert.doesNotMatch(job.prompt, /Project memory v\d+/);
     assert.match(job.prompt, /sunset-lotus artwork world/);
     assert.match(job.negative_prompt, /no generic stock look/);
     assert.equal(job.aspect_ratio, '2:3');
     assert.ok(job.fingerprint.length === 64);
     assert.equal(job.estimated_cost_usd, 0.003);
+    assert.equal(job.receipt.project_memory.version, 1);
+    assert.match(job.receipt.project_memory.memory_hash, /^sha256:/);
   } finally { db.close(); }
+});
+
+test('project-memory changes invalidate image dedupe even when the explicit request is unchanged', () => {
+  const db = fixtureDb();
+  try {
+    const input = {
+      workspace_id: 'workspace_image_test',
+      purpose: 'story_image',
+      visual_style: 'soft_cinematic_bookish',
+      prompt: 'Mina stands at the glowing door.'
+    };
+    const first = createImageGenerationJob(db, input);
+    assert.equal(first.reused, false);
+    assert.equal(first.receipt.project_memory.version, 1);
+
+    createMemoryEntity(db, 'workspace_image_test', 'locations', {
+      loc_id: 'violet-door',
+      name: 'Violet Door',
+      type: 'threshold',
+      description: 'A luminous violet door appears only during storms.'
+    });
+
+    const second = createImageGenerationJob(db, input);
+    assert.equal(second.reused, false);
+    assert.equal(second.receipt.project_memory.version, 2);
+    assert.notEqual(second.receipt.project_memory.memory_hash, first.receipt.project_memory.memory_hash);
+    assert.notEqual(second.fingerprint, first.fingerprint);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM story_image_jobs').get().count, 2);
+  } finally {
+    db.close();
+  }
+});
+
+
+test('semantic A → B → A memory recurrence reuses the original image job', () => {
+  const db = fixtureDb();
+  try {
+    createMemoryEntity(db, 'workspace_image_test', 'locations', {
+      loc_id: 'violet-door',
+      name: 'Violet Door',
+      type: 'threshold',
+      description: 'A luminous violet door appears only during storms.'
+    });
+    const input = {
+      workspace_id: 'workspace_image_test',
+      purpose: 'story_image',
+      visual_style: 'soft_cinematic_bookish',
+      prompt: 'Mina stands at the glowing door.'
+    };
+
+    const first = createImageGenerationJob(db, input);
+    assert.equal(first.reused, false);
+    assert.equal(first.receipt.project_memory.version, 1);
+    const firstHash = first.receipt.project_memory.memory_hash;
+    const firstPrompt = first.prompt;
+
+    updateMemoryEntity(db, 'workspace_image_test', 'locations', 'violet-door', {
+      description: 'The violet door is sealed behind a wall of rain.'
+    });
+    const changed = createImageGenerationJob(db, input);
+    assert.equal(changed.reused, false);
+    assert.equal(changed.receipt.project_memory.version, 2);
+    assert.notEqual(changed.receipt.project_memory.memory_hash, firstHash);
+    assert.notEqual(changed.fingerprint, first.fingerprint);
+
+    updateMemoryEntity(db, 'workspace_image_test', 'locations', 'violet-door', {
+      description: 'A luminous violet door appears only during storms.'
+    });
+    const returned = createImageGenerationJob(db, input);
+    assert.equal(returned.reused, true);
+    assert.equal(returned.job_id, first.job_id);
+    assert.equal(returned.fingerprint, first.fingerprint);
+    assert.equal(returned.prompt, firstPrompt);
+    assert.equal(returned.receipt.project_memory.memory_hash, firstHash);
+    // The reused job retains the receipt of the original semantically identical generation.
+    assert.equal(returned.receipt.project_memory.version, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM story_image_jobs').get().count, 2);
+  } finally {
+    db.close();
+  }
 });
 
 test('identical generation requests dedupe on the fingerprint — never a second paid prediction', async () => {
@@ -162,6 +260,8 @@ test('a succeeded prediction is copied to durable storage and hash-verified befo
       assert.equal(readFileSync(done.storage_path).length, PNG_BYTES.length);
       assert.equal(done.receipt.provider_prediction_id, 'pred_test_1');
       assert.equal(done.receipt.content_hash, PNG_HASH);
+      assert.equal(done.receipt.project_memory.version, job.receipt.project_memory.version);
+      assert.equal(done.receipt.project_memory.memory_hash, job.receipt.project_memory.memory_hash);
       const artifact = db.prepare('SELECT * FROM story_artifacts WHERE artifact_id=?').get(done.artifact_id);
       assert.equal(artifact.kind, 'generated_image');
       assert.equal(artifact.content_hash, PNG_HASH);
