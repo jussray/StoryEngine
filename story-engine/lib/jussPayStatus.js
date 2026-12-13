@@ -11,7 +11,8 @@ function status(catalog_status, reason) {
 }
 
 export function projectJussPayCatalog(payload) {
-  if (!Array.isArray(payload) || payload.some(row => !row || typeof row.id !== 'string')) return status('unknown','invalid_catalog');
+  if (!Array.isArray(payload) || payload.some(row => !row || typeof row.id !== 'string' || !/^[a-z][a-z0-9_]*$/.test(row.id))) return status('unknown','invalid_catalog');
+  if (new Set(payload.map(row => row.id)).size !== payload.length) return status('unknown','ambiguous_product');
   const rows = payload.filter(row => row.id === 'storyengine');
   if (!rows.length) return status('not_listed','product_not_in_observed_catalog');
   if (rows.length !== 1) return status('unknown','ambiguous_product');
