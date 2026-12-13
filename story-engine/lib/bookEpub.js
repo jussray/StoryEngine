@@ -3,6 +3,8 @@ import { crc32 } from 'node:zlib';
 
 export const MAX_BYTES = 8 * 1024 * 1024;
 export const MAX_CHAPTERS = 500;
+// Uncompressed XML can expand far beyond the bounded manuscript source.
+export const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 const MIME = 'application/epub+zip';
 const XML = '<?xml version="1.0" encoding="UTF-8"?>';
 
@@ -16,7 +18,14 @@ function archive(files) {
   const locals = [], central = [];
   let offset = 0, centralSize = 0;
   for (const [path, value] of files) {
-    const name = Buffer.from(path), data = Buffer.from(value), crc = crc32(data);
+    const name = Buffer.from(path);
+    const sourceBytes = Buffer.byteLength(value);
+    // Include local headers, central-directory records, all prior entries and EOCD.
+    // Check before allocating escaped XML as a Buffer or assembling the final ZIP.
+    if (offset + centralSize + 30 + name.length + sourceBytes + 46 + name.length + 22 > MAX_ARCHIVE_BYTES) {
+      throw new Error('EPUB archive exceeds export size limit.');
+    }
+    const data = Buffer.from(value), crc = crc32(data);
     const h = Buffer.alloc(30);
     h.writeUInt32LE(0x04034b50, 0);
     h.writeUInt16LE(20, 4);
