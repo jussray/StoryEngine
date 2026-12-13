@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 
-const MAX_BYTES = 8 * 1024 * 1024;
-const MAX_CHAPTERS = 500;
+export const MAX_BYTES = 8 * 1024 * 1024;
+export const MAX_CHAPTERS = 500;
 const MIME = 'application/epub+zip';
 const XML = '<?xml version="1.0" encoding="UTF-8"?>';
 
@@ -51,17 +51,27 @@ function archive(files) {
   return Buffer.concat([...locals, ...central, end]);
 }
 
-function xhtml(title, body) {
-  return XML + '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="und" xml:lang="und"><head><title>' +
+function xhtml(title, body, language) {
+  return XML + '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="' + xml(language) + '" xml:lang="' + xml(language) + '"><head><title>' +
     xml(title) + '</title></head><body>' + body + '</body></html>';
 }
 
 // Private draft export: no publication, conversion approval or retailer certification.
-export function buildEpub(story, chapters) {
+export function buildEpub(story, chapters, metadata = null) {
   if (!Array.isArray(chapters) || chapters.length === 0 || chapters.length > MAX_CHAPTERS) {
     throw new Error('Chapter count outside export limit.');
   }
   const title = String(story?.title || 'Untitled');
+  let author = '', language = 'und';
+  if (metadata !== null) {
+    if (typeof metadata?.author !== 'string' || !metadata.author.trim() || Buffer.byteLength(metadata.author) > 512 ||
+        typeof metadata?.language !== 'string' || !metadata.language.trim() || Buffer.byteLength(metadata.language) > 64) {
+      throw new Error('Author and language are required for a metadata export.');
+    }
+    author = metadata.author.trim();
+    language = new Intl.Locale(metadata.language.trim()).toString();
+    if (language === 'und') throw new Error('A known language is required for a metadata export.');
+  }
   const units = [...chapters].sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   let bytes = Buffer.byteLength(title);
   for (const unit of units) {
@@ -69,7 +79,7 @@ export function buildEpub(story, chapters) {
     bytes += Buffer.byteLength(unit.content) + Buffer.byteLength(String(unit.title || ''));
     if (bytes > MAX_BYTES) throw new Error('Manuscript exceeds export limit.');
   }
-  const identifier = 'urn:sha256:' + createHash('sha256').update(JSON.stringify([title, units.map(u => [u.title, u.content])])).digest('hex');
+  const identifier = 'urn:sha256:' + createHash('sha256').update(JSON.stringify([title, author, language, units.map(u => [u.title, u.content])])).digest('hex');
   const modified = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const docs = units.map((unit, i) => ({
     name: 'chapter-' + (i + 1) + '.xhtml',
@@ -80,7 +90,7 @@ export function buildEpub(story, chapters) {
   const nav = '<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>' + docs.map(d =>
     '<li><a href="' + d.name + '">' + xml(d.title) + '</a></li>').join('') + '</ol></nav>';
   const opf = XML + '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">' +
-    '<dc:identifier id="pub-id">' + identifier + '</dc:identifier><dc:title>' + xml(title) + '</dc:title><dc:language>und</dc:language>' +
+    '<dc:identifier id="pub-id">' + identifier + '</dc:identifier><dc:title>' + xml(title) + '</dc:title>' + (author ? '<dc:creator>' + xml(author) + '</dc:creator>' : '') + '<dc:language>' + xml(language) + '</dc:language>' +
     '<meta property="dcterms:modified">' + modified + '</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' +
     docs.map(d => '<item id="' + d.id + '" href="' + d.name + '" media-type="application/xhtml+xml"/>').join('') +
     '</manifest><spine>' + docs.map(d => '<itemref idref="' + d.id + '"/>').join('') + '</spine></package>';
@@ -88,7 +98,7 @@ export function buildEpub(story, chapters) {
     ['mimetype', MIME],
     ['META-INF/container.xml', XML + '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'],
     ['EPUB/package.opf', opf],
-    ['EPUB/nav.xhtml', xhtml(title, nav)],
-    ...docs.map(d => ['EPUB/' + d.name, xhtml(d.title, '<h1>' + xml(d.title) + '</h1>' + d.content.split(/\r\n|\r|\n/).map(line => '<p>' + xml(line) + '</p>').join(''))])
+    ['EPUB/nav.xhtml', xhtml(title, nav, language)],
+    ...docs.map(d => ['EPUB/' + d.name, xhtml(d.title, '<h1>' + xml(d.title) + '</h1>' + d.content.split(/\r\n|\r|\n/).map(line => '<p>' + xml(line) + '</p>').join(''), language)])
   ]);
 }
