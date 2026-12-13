@@ -143,6 +143,7 @@
       <div class="convert-grid" id="convertGrid"></div>
     </section>
 
+    <button class="btn" id="epubExport" type="button" disabled>Download private draft EPUB</button>
     <p class="status" id="pageStatus"></p>
   </main>
 
@@ -235,6 +236,7 @@
         }
 
         renderConversions();
+        document.getElementById('epubExport').disabled = false;
       } catch (err) {
         document.getElementById('storyTitle').textContent = 'Could not load your story.';
         document.getElementById('pageStatus').textContent = err.message;
@@ -261,6 +263,35 @@
         status.className = 'status error';
       }
     }
+
+    async function downloadEpub() {
+      const button = document.getElementById('epubExport');
+      const status = document.getElementById('pageStatus');
+      button.disabled = true;
+      status.textContent = 'Preparing private draft EPUB…';
+      status.className = 'status';
+      try {
+        const response = await fetch('/api/workspaces/' + encodeURIComponent(workspaceId) + '/exports/epub');
+        if (!response.ok) throw new Error(response.status === 422 ? 'Complete the saved chapters before exporting.' : 'EPUB export unavailable.');
+        if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/epub+zip') throw new Error('Unexpected export format.');
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'story.epub';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        status.textContent = 'Private draft EPUB prepared. Publication approval is separate.';
+        status.className = 'status ok';
+      } catch (error) {
+        status.textContent = error.message;
+        status.className = 'status error';
+      } finally {
+        button.disabled = false;
+      }
+    }
+    document.getElementById('epubExport').addEventListener('click', downloadEpub);
 
     function openStoryEngine() {
       location.href = storyEngineHref();
