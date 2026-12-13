@@ -122,11 +122,12 @@ test('two confirmed creator accounts never inherit each other’s tenant, role, 
 test('temporary provider session is closed even when creator verification fails', async () => {
   for (const invalidUser of [{email_confirmed_at:null}, {factors:[{status:'verified'}]}]) {
     const fixturePassword = randomUUID(); // Generated solely for the mocked provider.
+    let submittedPassword;
     const calls = [];
     const fetchImpl = async (url, opts) => {
       calls.push(url);
       if (url.endsWith('grant_type=password')) {
-        assert.equal(JSON.parse(opts.body).password, fixturePassword);
+        submittedPassword = JSON.parse(opts.body).password;
         return Response.json({access_token:'synthetic'});
       }
       if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07', ...invalidUser});
@@ -134,6 +135,7 @@ test('temporary provider session is closed even when creator verification fails'
       return new Response(null,{status:204});
     };
     assert.equal(await authenticatePublicAccountPassword('a@b.test',fixturePassword,{env,fetchImpl}),null);
+    assert.equal(submittedPassword, fixturePassword);
     assert.equal(calls.at(-1),env.SUPABASE_URL + '/auth/v1/logout?scope=local');
   }
 });
@@ -141,9 +143,12 @@ test('temporary provider session is closed even when creator verification fails'
 test('failed temporary session cleanup never grants a local creator identity', async () => {
   for (const throws of [false,true]) {
     const fixturePassword = randomUUID(); // Generated solely for the mocked provider.
+    let submittedPassword;
+    const calls = [];
     const fetchImpl = async (url, opts) => {
+      calls.push(url);
       if (url.endsWith('grant_type=password')) {
-        assert.equal(JSON.parse(opts.body).password, fixturePassword);
+        submittedPassword = JSON.parse(opts.body).password;
         return Response.json({access_token:'synthetic'});
       }
       if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07',factors:[]});
@@ -151,5 +156,7 @@ test('failed temporary session cleanup never grants a local creator identity', a
       return new Response(null,{status:503});
     };
     assert.equal(await authenticatePublicAccountPassword('a@b.test',fixturePassword,{env,fetchImpl}),null);
+    assert.equal(submittedPassword, fixturePassword);
+    assert.deepEqual(calls, [env.SUPABASE_URL + '/auth/v1/token?grant_type=password', env.SUPABASE_URL + '/auth/v1/user', env.SUPABASE_URL + '/auth/v1/logout?scope=local']);
   }
 });
