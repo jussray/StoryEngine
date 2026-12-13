@@ -62,7 +62,7 @@ test('each story genre has its own source art and Real Life centers the realisti
     ['Comic', 'panel-comic-original.svg']
   ];
   const frames = [...html.matchAll(/<figure class="storybook-panel(?: [^"]*)?">\s*<img src="([^"]+)"[^>]*>\s*<figcaption>([^<]+)<\/figcaption>\s*<\/figure>/g)]
-    .map(match => [match[3], match[2].split('/').at(-1)]);
+    .map(match => [match[2], match[1].split('/').at(-1)]);
   assert.deepEqual(frames, expected);
   assert.match(css, /#guestPortal \.storybook-panel:nth-child\(3\) img\s*\{[^}]*object-position:\s*25% center/);
 });
