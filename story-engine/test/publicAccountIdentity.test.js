@@ -118,6 +118,8 @@ test('two confirmed creator accounts never inherit each other’s tenant, role, 
   }
 });
 
+const syntheticPassword = () => 'x'.repeat(24);
+
 test('temporary provider session is closed even when creator verification fails', async () => {
   for (const invalidUser of [{email_confirmed_at:null}, {factors:[{status:'verified'}]}]) {
     const calls = [];
@@ -128,7 +130,7 @@ test('temporary provider session is closed even when creator verification fails'
       assert.equal(opts.headers.Authorization,'Bearer synthetic');
       return new Response(null,{status:204});
     };
-    assert.equal(await authenticatePublicAccountPassword('a@b.test','test',{env,fetchImpl}),null);
+    assert.equal(await authenticatePublicAccountPassword('a@b.test',syntheticPassword(),{env,fetchImpl}),null);
     assert.equal(calls.at(-1),env.SUPABASE_URL + '/auth/v1/logout?scope=local');
   }
 });
@@ -141,6 +143,6 @@ test('failed temporary session cleanup never grants a local creator identity', a
       if (throws) throw Error('transport unavailable');
       return new Response(null,{status:503});
     };
-    assert.equal(await authenticatePublicAccountPassword('a@b.test','test',{env,fetchImpl}),null);
+    assert.equal(await authenticatePublicAccountPassword('a@b.test',syntheticPassword(),{env,fetchImpl}),null);
   }
 });
