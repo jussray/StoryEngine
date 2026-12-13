@@ -17,3 +17,20 @@ test('legacy draft remains available without asserted authorship', () => {
   assert.ok(zip.includes(Buffer.from('<dc:language>und</dc:language>')));
   assert.ok(!zip.includes(Buffer.from('<dc:creator>')));
 });
+
+test('EPUB output refuses escape amplification beyond its bounded archive budget', () => {
+  // Five MiB of valid source text expands to twenty MiB of XML entities.
+  // This is below the manuscript cap but must not allocate an oversized ZIP.
+  const source = '<'.repeat(5 * 1024 * 1024);
+  assert.throws(
+    () => buildEpub({title:'Expansion proof'}, [{title:'Chapter',content:source}]),
+    /EPUB archive exceeds export size limit/
+  );
+});
+
+test('ordinary manuscript continues to produce a bounded private EPUB', () => {
+  const source = 'Safe manuscript text. '.repeat(15000);
+  const archive = buildEpub({title:'Ordinary proof'}, [{title:'Chapter', content:source}]);
+  assert.ok(archive.length > 0);
+  assert.ok(archive.length < 16 * 1024 * 1024);
+});
