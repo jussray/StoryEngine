@@ -46,3 +46,21 @@ test('protected, non-JSON, malformed, oversized and redirected responses stay un
     assert.equal(result.checkout_enabled,false);
   }
 });
+
+test('invalid UTF-8 is not repaired into a catalog receipt', async () => {
+  const bytes = Buffer.concat([
+    Buffer.from('[{"id":"storyengine","purchaseStatus":"unavailable","offerConfigured":false,"providerAvailabilityVerified":false,"name":"'),
+    Buffer.from([0xff]), Buffer.from('"}]')
+  ]);
+  const result = await observeJussPayCatalog({fetchImpl: async () => new Response(bytes, {headers:{'Content-Type':'application/json'}})});
+  assert.equal(result.catalog_status,'unknown');
+  assert.equal(result.checkout_enabled,false);
+  assert.equal(result.payment_verified,false);
+  assert.equal(result.entitlement_verified,false);
+});
+
+test('valid multibyte UTF-8 catalog remains readable', async () => {
+  const result = await observeJussPayCatalog({fetchImpl: async () => Response.json([{id:'storyengine',name:'StoryEngine — café',purchaseStatus:'unavailable',offerConfigured:false,providerAvailabilityVerified:false}])});
+  assert.equal(result.catalog_status,'unavailable');
+  assert.equal(result.checkout_enabled,false);
+});

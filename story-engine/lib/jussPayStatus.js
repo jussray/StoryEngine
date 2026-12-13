@@ -49,7 +49,8 @@ export async function observeJussPayCatalog({ fetchImpl = globalThis.fetch } = {
       if (bytes > MAX_BYTES) { void reader.cancel().catch(() => {}); return status('unknown','catalog_too_large'); }
       chunks.push(Buffer.from(value));
     }
-    return projectJussPayCatalog(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    // Malformed UTF-8 must not be silently repaired into provider evidence.
+    return projectJussPayCatalog(JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks))));
   } catch {
     return status('unknown','catalog_observation_failed');
   } finally {
