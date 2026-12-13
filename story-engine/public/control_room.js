@@ -200,7 +200,8 @@ async function loadJussPayStatus(){
     const labels={not_listed:'StoryEngine not listed in observed catalog',unavailable:'Catalog offer unavailable',requires_provider_validation:'Provider validation required',unknown:'Catalog status unknown'};
     const valid=data?.provider==='jusspay' && data?.product==='storyengine' && data?.checkout_enabled===false &&
       data?.payment_verified===false && data?.entitlement_verified===false && data?.evidence_scope==='catalog_only';
-    target.textContent=(valid && Object.hasOwn(labels,data.catalog_status)?labels[data.catalog_status]:'Catalog status unknown')+
+    const label=valid && data.catalog_status==='unknown' && data.reason==='catalog_access_denied' ? 'Catalog access denied' : (valid && Object.hasOwn(labels,data.catalog_status)?labels[data.catalog_status]:'Catalog status unknown');
+    target.textContent=label+
       '. Checkout disabled; payment and access not verified.';
   } catch {
     target.textContent='Catalog status unknown. Checkout disabled; payment and access not verified.';
