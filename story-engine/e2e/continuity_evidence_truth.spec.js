@@ -144,9 +144,10 @@ test('JussPay catalog observation is operator-only and does not enable checkout'
   await page.request.post('/api/auth/logout');
   await establishBrowserSession(page);
   let calls=0;
+  let observation={provider:'jusspay',product:'storyengine',catalog_status:'not_listed',checkout_enabled:false,payment_verified:false,entitlement_verified:false,evidence_scope:'catalog_only'};
   await page.route('**/api/control-room/jusspay/status', route => {
     calls++;
-    return route.fulfill({status:200,json:{provider:'jusspay',product:'storyengine',catalog_status:'not_listed',checkout_enabled:false,payment_verified:false,entitlement_verified:false,evidence_scope:'catalog_only'}});
+    return route.fulfill({status:200,json:observation});
   });
   await page.goto('/control_room.html');
   const section=page.getByTestId('jusspay-status');
@@ -156,4 +157,14 @@ test('JussPay catalog observation is operator-only and does not enable checkout'
   await expect(section.locator('#jussPayReceipt')).toContainText('StoryEngine not listed');
   await expect(section.locator('#jussPayReceipt')).toContainText('Checkout disabled');
   expect(calls).toBe(1);
+  observation={...observation,catalog_status:'unknown',reason:'catalog_access_denied'};
+  await section.getByRole('button',{name:'Check catalog status'}).click();
+  await expect(section.locator('#jussPayReceipt')).toHaveText('Catalog access denied. Checkout disabled; payment and access not verified.');
+  observation={...observation,reason:'unexpected provider message'};
+  await section.getByRole('button',{name:'Check catalog status'}).click();
+  await expect(section.locator('#jussPayReceipt')).toHaveText('Catalog status unknown. Checkout disabled; payment and access not verified.');
+  observation={...observation,reason:'catalog_access_denied',checkout_enabled:true};
+  await section.getByRole('button',{name:'Check catalog status'}).click();
+  await expect(section.locator('#jussPayReceipt')).toHaveText('Catalog status unknown. Checkout disabled; payment and access not verified.');
+  expect(calls).toBe(4);
 });
