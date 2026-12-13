@@ -4,10 +4,11 @@
   <!-- LOCAL_ACCOUNT_PREVIEW -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StoryEngine — Your next world starts here</title>
+  <title>StoryEngine — Ready to tell a story?</title>
   <meta name="storyengine-manual-auth" content="true" />
   <link rel="stylesheet" href="/brand.css" />
   <link rel="stylesheet" href="/front-door-cinematic.css" />
+  <link rel="stylesheet" href="/storybook-entry.css" />
   <script src="/l99_auth.js"></script>
   <script src="/intent_router.js"></script>
   <style>
@@ -184,10 +185,26 @@
     <div class="portal-brand" aria-label="StoryEngine">
       <div class="portal-sigil" aria-hidden="true">✧</div>
       <h1 id="portalTitle" class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></h1>
-      <p>Turn ideas into visual stories.</p>
+      <p>Ready to tell a story?</p>
+    </div>
+    <div class="storybook-stage" aria-hidden="true">
+      <div class="storybook-glow"></div>
+      <div class="storybook-panels">
+        <figure class="storybook-panel"><img src="/assets/story/panel-headphones.jpg" alt="" width="236" height="281" /><figcaption>Anime</figcaption></figure>
+        <figure class="storybook-panel"><img src="/assets/story/panel-moonlit-castle.jpg" alt="" width="236" height="336" /><figcaption>Horror</figcaption></figure>
+        <figure class="storybook-panel"><img src="/assets/front-door/hero-art.jpg" alt="" width="1422" height="640" /><figcaption>Real Life</figcaption></figure>
+        <figure class="storybook-panel"><img src="/assets/story/panel-lanterns-cat.jpg" alt="" width="221" height="416" /><figcaption>Cartoon</figcaption></figure>
+        <figure class="storybook-panel storybook-panel--comic"><img src="/assets/story/panel-comic-original.svg" alt="" width="400" height="520" /><figcaption>Comic</figcaption></figure>
+      </div>
+      <div class="storybook-open">
+        <div class="storybook-page storybook-page--left"></div>
+        <div class="storybook-page storybook-page--right"></div>
+        <div class="storybook-book-spine"></div>
+        <div class="storybook-turning-page"></div>
+      </div>
     </div>
     <div class="portal-entry">
-      <p class="portal-script">Same Moments. New Worlds. ♡</p>
+      <p class="portal-script">Same moments. New worlds.</p>
       <button type="button" id="enterBtn" class="portal-action">Enter StoryEngine <span aria-hidden="true">→</span></button>
     </div>
   </section>
@@ -197,7 +214,7 @@
     <div class="login-shade" aria-hidden="true"></div>
     <header class="login-brand">
       <span class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></span>
-      <p>Turn ideas into visual stories.</p>
+      <p>Ready to tell a story?</p>
     </header>
     <div class="login-glass">
       <p class="login-eyebrow">✧ Welcome back</p>
