@@ -138,3 +138,35 @@ test('all operator SSE endpoints require a server-issued administrator session',
 
   expect(payloadShapes).toEqual([true, true, true]);
 });
+
+
+test('private draft EPUB download enforces workspace access and rejects incomplete manuscripts', async ({ page, request }) => {
+  assertIsolatedDb();
+  const workspaceId = 'playwright-epub-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+  const path = '/api/workspaces/' + workspaceId + '/exports/epub';
+  const db = new DatabaseSync(DB_PATH);
+  const now = Date.now();
+  db.prepare("INSERT INTO stories (workspace_id,title,tenant_id,created_by_actor_id,schema_version,created_at,updated_at) VALUES (?, 'EPUB proof', 'playwright','playwright-admin-human','1.0.0',?,?)").run(workspaceId,now,now);
+  db.close();
+  expect((await request.get(path, { failOnStatusCode: false })).status()).toBe(401);
+  await establishBrowserSession(page, CREATOR_BOOTSTRAP_KEY);
+  expect((await page.request.get(path, { failOnStatusCode: false })).status()).toBe(403);
+  await page.request.post('/api/auth/logout');
+  await establishBrowserSession(page);
+  expect((await page.request.get(path, { failOnStatusCode: false })).status()).toBe(422);
+  const seed = new DatabaseSync(DB_PATH);
+  seed.prepare("INSERT INTO chapters (workspace_id,title,content,position,created_at,updated_at) VALUES (?,'Chapter one','Cloud helped the flowers.',0,?,?)").run(workspaceId,now,now);
+  seed.close();
+  const exportResponse = await page.request.get(path);
+  expect(exportResponse.status()).toBe(200);
+  expect(exportResponse.headers()['content-type']).toBe('application/epub+zip');
+  expect(exportResponse.headers()['cache-control']).toBe('private, no-store');
+  expect(exportResponse.headers()['content-disposition']).toContain('attachment');
+  expect((await exportResponse.body()).readUInt32LE(0)).toBe(0x04034b50);
+  await page.goto('/story_home.html?workspace_id=' + workspaceId);
+  const button = page.getByRole('button',{name:'Download private draft EPUB'});
+  await expect(button).toBeEnabled();
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  expect(download.suggestedFilename()).toBe('story.epub');
+  await expect(page.locator('#pageStatus')).toContainText('Publication approval is separate');
+});
