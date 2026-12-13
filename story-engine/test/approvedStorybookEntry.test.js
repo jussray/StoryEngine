@@ -55,14 +55,14 @@ test('each story genre has its own source art and Real Life centers the realisti
   const html = readFileSync(new URL('../public/front_door.html', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url), 'utf8');
   const expected = [
-    ['Anime','panel-headphones.jpg'],
-    ['Horror','panel-moonlit-castle.jpg'],
-    ['Real Life','hero-art.jpg'],
-    ['Cartoon','panel-lanterns-cat.jpg'],
-    ['Comic','panel-comic-original.svg']
+    ['Anime', 'panel-headphones.jpg'],
+    ['Horror', 'panel-moonlit-castle.jpg'],
+    ['Real Life', 'hero-art.jpg'],
+    ['Cartoon', 'panel-lanterns-cat.jpg'],
+    ['Comic', 'panel-comic-original.svg']
   ];
-  for (const [label, filename] of expected) {
-    assert.match(html, new RegExp('src="[^"]*' + filename.replace('.', '\\.') + '"[^>]*>[\\s\\S]*?<figcaption>' + label + '</figcaption>'));
-  }
+  const frames = [...html.matchAll(/<figure class="storybook-panel(?: [^"]*)?">\s*<img src="([^"]+)"[^>]*>\s*<figcaption>([^<]+)<\/figcaption>\s*<\/figure>/g)]
+    .map(match => [match[3], match[2].split('/').at(-1)]);
+  assert.deepEqual(frames, expected);
   assert.match(css, /#guestPortal \.storybook-panel:nth-child\(3\) img\s*\{[^}]*object-position:\s*25% center/);
 });
