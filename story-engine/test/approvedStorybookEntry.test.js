@@ -50,3 +50,19 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   assert.match(html,/panel-comic-original\.svg/);
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);
 });
+
+test('each story genre has its own source art and Real Life centers the realistic girl', () => {
+  const html = readFileSync(new URL('../public/front_door.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url), 'utf8');
+  const expected = [
+    ['Anime','panel-headphones.jpg'],
+    ['Horror','panel-moonlit-castle.jpg'],
+    ['Real Life','hero-art.jpg'],
+    ['Cartoon','panel-lanterns-cat.jpg'],
+    ['Comic','panel-comic-original.svg']
+  ];
+  for (const [label, filename] of expected) {
+    assert.match(html, new RegExp('src="[^"]*' + filename.replace('.', '\\.') + '"[^>]*>[\\s\\S]*?<figcaption>' + label + '</figcaption>'));
+  }
+  assert.match(css, /#guestPortal \.storybook-panel:nth-child\(3\) img\s*\{[^}]*object-position:\s*25% center/);
+});
