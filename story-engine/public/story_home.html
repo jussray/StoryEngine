@@ -224,6 +224,16 @@
         document.getElementById('storyTitle').textContent = story.title || 'Your story';
         document.getElementById('storyMeta').textContent = [story.genre, story.mode].filter(Boolean).join(' · ');
 
+        document.getElementById('epubExport').disabled = false;
+      } catch (err) {
+        document.getElementById('storyTitle').textContent = 'Could not load your story.';
+        document.getElementById('pageStatus').textContent = err.message;
+        document.getElementById('pageStatus').className = 'status error';
+        return;
+      }
+
+      // A saved manuscript is independent of the optional AI run.
+      try {
         const runResponse = await fetch(`/api/story-engine/workspaces/${encodeURIComponent(workspaceId)}/latest-run`, { headers });
         if (runResponse.ok) {
           renderRun(await runResponse.json());
@@ -236,11 +246,14 @@
         }
 
         renderConversions();
-        document.getElementById('epubExport').disabled = false;
-      } catch (err) {
-        document.getElementById('storyTitle').textContent = 'Could not load your story.';
-        document.getElementById('pageStatus').textContent = err.message;
-        document.getElementById('pageStatus').className = 'status error';
+      } catch {
+        runId = null;
+        document.getElementById('runIdentity').textContent = '';
+        document.getElementById('draftSection').style.display = 'none';
+        document.getElementById('convertSection').style.display = 'none';
+        document.getElementById('progressFill').style.display = 'none';
+        document.getElementById('progressMeta').textContent = 'Run status unavailable · saved manuscript export remains separate';
+        document.getElementById('progressSection').style.display = '';
       }
     }
 
