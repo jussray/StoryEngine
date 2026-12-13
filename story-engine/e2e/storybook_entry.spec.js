@@ -48,3 +48,20 @@ test('public signup is not invented by the visual redesign', async ({page}) => {
   await expect(page.getByRole('link',{name:'Create an account with email'})).toHaveCount(0);
   await expect(page.locator('#creatorShell')).toBeHidden();
 });
+
+for (const viewport of [{width: 1440, height: 900}, {width: 390, height: 844}]) {
+  test('storybook title sits BELOW its emerging story panels at '+viewport.width+'px', async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/front_door.html');
+    const [panels, title, enter] = await Promise.all([
+      page.locator('#guestPortal .storybook-stage').boundingBox(),
+      page.locator('#guestPortal .portal-brand').boundingBox(),
+      page.locator('#guestPortal .portal-entry').boundingBox()
+    ]);
+    expect(panels).not.toBeNull();
+    expect(title).not.toBeNull();
+    expect(enter).not.toBeNull();
+    expect(title.y).toBeGreaterThanOrEqual(panels.y + panels.height - 3);
+    expect(enter.y).toBeGreaterThanOrEqual(title.y + title.height - 3);
+  });
+}
