@@ -191,7 +191,7 @@ export function createPublicSignupHandlers({db, env = process.env, fetchImpl = g
       let result;
       try {result = await confirmPublicAccountSignup({store:store(),browserToken:handle,code:codes[0]}, {env,fetchImpl});}
       catch {result = {confirmed:false};}
-      return redirect(res,result.confirmed ? '/' : SIGNUP_UNAVAILABLE);
+      return redirect(res,result.confirmed ? '/?view=login' : SIGNUP_UNAVAILABLE);
     }
   };
 }
