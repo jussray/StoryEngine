@@ -1,0 +1,34 @@
+name: StoryEngine 212 contract candidate
+
+# Isolated candidate verification only; no production deployment or provider credentials.
+# Remove this candidate-only workflow from any eventual production promotion.
+on:
+  push:
+    branches:
+      - fix/storyengine-212-signal-prefilter
+    paths:
+      - '.github/workflows/storyengine-212-contract-candidate.yml'
+      - '.github/workflows/story-engine-production-signal.yml'
+      - '.github/workflows/story-engine-production-proof.yml'
+      - 'story-engine/test/productionProofContract.test.js'
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out exact candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify immutable candidate
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run production signal and proof contracts
+        run: node --test story-engine/test/productionProofContract.test.js
