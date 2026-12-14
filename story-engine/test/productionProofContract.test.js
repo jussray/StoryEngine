@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -51,9 +53,9 @@ test('secret-bearing proof is sourced only through workflow_run from the named s
 
 test('nonqualifying skipped signal runs become a clean no-op before artifact download or production access', () => {
   const authorize = jobPrefix(proofWorkflow, 'authorize-signal');
-  assert.ok(authorize.includes('Classify upstream signal execution'));
-  assert.ok(authorize.includes('/actions/runs/${runId}/jobs?per_page=100'));
-  assert.ok(authorize.includes("job.name || '').trim() === 'emit-signal'"));
+  assert.match(authorize, /Classify upstream signal execution[\s\S]+Check out trusted default branch\n        if: .*signal_available == 'true'/);
+  assert.ok(authorize.includes('/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100'));
+  assert.ok(authorize.includes("job?.name || '').trim() === 'emit-signal'"));
   assert.ok(authorize.includes("if (conclusion === 'skipped')"));
   assert.ok(authorize.includes("appendFileSync(process.env.GITHUB_OUTPUT, 'signal_available=false\\n')"));
   assert.ok(authorize.includes("if (conclusion !== 'success')"));
@@ -62,6 +64,64 @@ test('nonqualifying skipped signal runs become a clean no-op before artifact dow
   assert.ok(authorize.includes('SIGNAL_AVAILABLE: ${{ steps.classify.outputs.signal_available }}'));
   assert.ok(authorize.includes('No qualifying production signal; production verification is a clean no-op.'));
   assert.ok(authorize.includes("echo 'authorized=false' >> \"$GITHUB_OUTPUT\""));
+});
+
+function runSignalClassifier({ attempt = '2', jobs = [{ name: 'emit-signal', conclusion: 'success' }] } = {}) {
+  const source = jobPrefix(proofWorkflow, 'authorize-signal')
+    .split(/      - name: Classify upstream signal execution\n/)[1]
+    .match(/<<'NODE'\n([\s\S]*?)^          NODE$/m)?.[1];
+  assert.ok(source, 'extracts the actual inline workflow script');
+  const dir = mkdtempSync(join(tmpdir(), 'story-proof-'));
+  const output = join(dir, 'output');
+  const mock = `
+    globalThis.fetch = async url => {
+      if (url !== 'https://api.github.com/repos/example/StoryEngine/actions/runs/42/attempts/2/jobs?per_page=100') {
+        throw new Error('wrong workflow attempt requested: ' + url);
+      }
+      return { ok: true, json: async () => ({ jobs: ${JSON.stringify(jobs)} }) };
+    };
+  `;
+  try {
+    const result = spawnSync(process.execPath, ['--input-type=module'], {
+      input: mock + source,
+      env: {
+        GITHUB_OUTPUT: output,
+        REPOSITORY: 'example/StoryEngine',
+        GH_TOKEN: 'fake-token',
+        TRIGGERING_RUN_ID: '42',
+        TRIGGERING_RUN_ATTEMPT: attempt
+      },
+      encoding: 'utf8'
+    });
+    assert.ifError(result.error);
+    return { ...result, signalOutput: result.status === 0 ? readFileSync(output, 'utf8') : null };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('classifier requests exactly the attempt that triggered Proof', () => {
+  for (const [conclusion, expected] of [['success', 'true'], ['skipped', 'false']]) {
+    const result = runSignalClassifier({ jobs: [{ name: 'emit-signal', conclusion }] });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.signalOutput.trim(), 'signal_available=' + expected);
+  }
+});
+
+test('classifier rejects absent or ambiguous attempt results', () => {
+  for (const attempt of ['', '0', '2/other']) {
+    const result = runSignalClassifier({ attempt });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /workflow run or attempt identity is invalid/);
+  }
+  for (const jobs of [[], [
+    { name: 'emit-signal', conclusion: 'success' },
+    { name: 'emit-signal', conclusion: 'skipped' }
+  ]]) {
+    const result = runSignalClassifier({ jobs });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /upstream emit-signal job is missing or ambiguous/);
+  }
 });
 
 test('only authorized production verification jobs enter the shared queued concurrency membrane', () => {
