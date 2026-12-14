@@ -332,3 +332,78 @@ test('production verdict job names VERIFIED vs NOT VERIFIED so a skipped proof c
   const verdictIndex = proofWorkflow.indexOf('  production-verdict:');
   assert.ok(verdictIndex > verifyIndex);
 });
+
+test('independently retrieved deployment ref must be main even when the workflow head is main', () => {
+  const authorize = jobPrefix(proofWorkflow, 'authorize-signal');
+  const lookup = authorize.indexOf('const deployment = await deploymentResponse.json();');
+  const refGate = authorize.indexOf("const deploymentRef = String(deployment.ref || '').trim();");
+  const statusLookup = authorize.indexOf('const statusResponse = await fetch(');
+  assert.ok(lookup >= 0 && refGate > lookup && statusLookup > refGate);
+  assert.ok(authorize.includes("deploymentRef !== 'main' && deploymentRef !== 'refs/heads/main'"));
+  assert.ok(authorize.includes('Ignoring deployment whose independently retrieved ref is not main.'));
+  assert.ok(authorize.slice(refGate, statusLookup).includes("appendFileSync(process.env.GITHUB_OUTPUT, 'authorized=false\\n')"));
+  assert.ok(authorize.slice(refGate, statusLookup).includes('process.exit(0);'));
+});
+
+test('signal scheduler predicate covers successful production and rejects preview and incomplete events', () => {
+  const emit = jobPrefix(signalWorkflow, 'emit-signal');
+  const match = emit.match(/if: >-\s*\$\{\{([\s\S]*?)\}\}\s*runs-on:/);
+  assert.ok(match, 'scheduler condition must be present before runner allocation');
+  const expression = match[1].replace(/\s+/g, ' ').trim();
+  assert.equal(expression, "github.event_name == 'workflow_dispatch' || (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && (github.event.deployment.ref == 'main' || github.event.deployment.ref == 'refs/heads/main') && (github.event.deployment.environment == 'production' || github.event.deployment.environment == 'StoryEngine / production'))");
+  // Interpret the actual GitHub expression with a deliberately tiny grammar:
+  // string comparisons, parentheses, AND and OR only. No eval or code execution.
+  const tokens = expression.match(/'[A-Za-z0-9 /_-]*'|github\.[a-z_.]+|==|&&|\|\||[()]/g);
+  assert.equal(tokens.join('').replace(/\s/g, ''), expression.replace(/\s/g, ''));
+  function qualifies(event, state, ref, environment) {
+    const values = {
+      'github.event_name': event,
+      'github.event.deployment_status.state': state,
+      'github.event.deployment.ref': ref,
+      'github.event.deployment.environment': environment
+    };
+    let i = 0;
+    function atom() {
+      if (tokens[i] === '(') {
+        i++;
+        const result = or();
+        assert.equal(tokens[i++], ')');
+        return result;
+      }
+      const key = tokens[i++];
+      assert.ok(Object.hasOwn(values, key));
+      assert.equal(tokens[i++], '==');
+      const literal = tokens[i++];
+      assert.match(literal, /^'.*'$/);
+      return String(values[key] ?? '').toLowerCase() === literal.slice(1, -1).toLowerCase();
+    }
+    function and() {
+      let result = atom();
+      while (tokens[i] === '&&') { i++; const right = atom(); result = result && right; }
+      return result;
+    }
+    function or() {
+      let result = and();
+      while (tokens[i] === '||') { i++; const right = and(); result = result || right; }
+      return result;
+    }
+    const result = or();
+    assert.equal(i, tokens.length);
+    return result;
+  }
+  const matrix = [
+    ['deployment_status', 'success', 'main', 'production', true],
+    ['deployment_status', 'success', 'refs/heads/main', 'StoryEngine / production', true],
+    ['deployment_status', 'success', 'preview', 'production', false],
+    ['deployment_status', 'success', 'main', 'preview', false],
+    ['deployment_status', 'failure', 'main', 'production', false],
+    ['deployment_status', 'pending', 'main', 'production', false],
+    ['deployment_status', 'success', null, 'production', false],
+    ['deployment_status', 'success', 'main', null, false],
+    ['workflow_dispatch', null, null, null, true],
+    ['pull_request', 'success', 'main', 'production', false]
+  ];
+  for (const [event, state, ref, env, expected] of matrix) {
+    assert.equal(qualifies(event, state, ref, env), expected, JSON.stringify([event, state, ref, env]));
+  }
+});

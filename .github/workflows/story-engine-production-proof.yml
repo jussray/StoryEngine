@@ -200,6 +200,12 @@ jobs:
             );
             if (!deploymentResponse.ok) throw new Error(`deployment lookup returned HTTP ${deploymentResponse.status}`);
             const deployment = await deploymentResponse.json();
+            const deploymentRef = String(deployment.ref || '').trim();
+            if (deploymentRef !== 'main' && deploymentRef !== 'refs/heads/main') {
+              appendFileSync(process.env.GITHUB_OUTPUT, 'authorized=false\n');
+              console.log('Ignoring deployment whose independently retrieved ref is not main.');
+              process.exit(0);
+            }
 
             const statusResponse = await fetch(
               `https://api.github.com/repos/${repository}/deployments/${deploymentId}/statuses/${deploymentStatusId}`,
