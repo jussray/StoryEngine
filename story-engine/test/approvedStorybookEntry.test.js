@@ -90,3 +90,11 @@ test('approved comic artwork is embedded as a static image, never served as a st
   assert.equal(html.split(comicDataUri).length - 1, 2);
   assert.equal(decodeURIComponent(comicDataUri.slice('data:image/svg+xml,'.length)), comicSource);
 });
+
+
+test('dedicated storybook browser coverage is included in the required guardrails command', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const workflow = readFileSync(new URL('../../.github/workflows/guardrails-playwright.yml', import.meta.url), 'utf8');
+  assert.ok(pkg.scripts['test:guardrails'].split(/\s+/).includes('e2e/storybook_entry.spec.js'));
+  assert.match(workflow, /npm run test:guardrails/);
+});
