@@ -273,12 +273,16 @@ test('L99 CI watches both sides of the trusted production handoff', () => {
 });
 
 
-test('Railway deployment receipts are always emitted before success qualification', () => {
-  assert.ok(signalWorkflow.includes("github.event_name == 'workflow_dispatch' || github.event_name == 'deployment_status'"));
-  assert.ok(signalWorkflow.includes("const deploymentState = eventName === 'deployment_status'"));
-  assert.ok(signalWorkflow.includes("const qualifies = eventName === 'workflow_dispatch' || deploymentState === 'success'"));
-  assert.ok(signalWorkflow.includes('qualifies,'));
-  assert.doesNotMatch(signalWorkflow, /github\.event\.deployment\.environment == 'production'/);
+test('nonqualifying deployment statuses are filtered at job scheduling without changing trusted proof', () => {
+  const emit = jobPrefix(signalWorkflow, 'emit-signal');
+  const beforeRunner = emit.slice(0, emit.indexOf('runs-on:'));
+  assert.ok(beforeRunner.includes("github.event_name == 'workflow_dispatch' ||"));
+  assert.ok(beforeRunner.includes("github.event_name == 'deployment_status' &&"));
+  assert.ok(beforeRunner.includes("github.event.deployment_status.state == 'success' &&"));
+  assert.ok(beforeRunner.includes("(github.event.deployment.ref == 'main' || github.event.deployment.ref == 'refs/heads/main') &&"));
+  assert.ok(beforeRunner.includes("(github.event.deployment.environment == 'production' || github.event.deployment.environment == 'StoryEngine / production')"));
+  assert.ok(emit.includes("const qualifies = eventName === 'workflow_dispatch' || deploymentState === 'success'"));
+  assert.ok(emit.includes("trust: 'untrusted-input'"));
 });
 
 test('non-success Railway deployment receipts no-op only after untrusted receipt validation', () => {

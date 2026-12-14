@@ -14,7 +14,13 @@ permissions:
 
 jobs:
   emit-signal:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'deployment_status' }}
+    # Scheduler-side capacity filter only. Trusted Proof still revalidates GitHub authority.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'deployment_status' &&
+           github.event.deployment_status.state == 'success' &&
+           (github.event.deployment.ref == 'main' || github.event.deployment.ref == 'refs/heads/main') &&
+           (github.event.deployment.environment == 'production' || github.event.deployment.environment == 'StoryEngine / production')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
