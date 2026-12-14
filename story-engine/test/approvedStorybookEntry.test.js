@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, existsSync} from 'node:fs';
 import {createPublicSignupHandlers} from '../lib/publicAccountSignup.js';
+
+// Approved static artwork stays outside public/; embed only this exact source as an image.
+const comicSource = readFileSync(new URL('../assets-source/story/panel-comic-original.svg', import.meta.url), 'utf8');
+const comicDataUri = 'data:image/svg+xml,' + encodeURIComponent(comicSource);
 
 const env = {
   STORYENGINE_PUBLIC_ACCOUNT_SIGNUP: 'enabled',
@@ -47,7 +51,7 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   assert.match(html,/<!-- PUBLIC_ACCOUNT_SIGNUP -->/);
   assert.match(html,/window\.L99Auth\.signInWithAccessKey/);
   assert.equal((html.match(/<figure class="storybook-panel(?: |")/g)||[]).length,5);
-  assert.match(html,/panel-comic-original\.svg/);
+  assert.equal(html.split(comicDataUri).length - 1, 2);
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);
 });
 
@@ -59,10 +63,10 @@ test('each story genre has its own source art and Real Life centers the realisti
     ['Horror', 'panel-moonlit-castle.jpg'],
     ['Real Life', 'hero-art.jpg'],
     ['Cartoon', 'panel-lanterns-cat.jpg'],
-    ['Comic', 'panel-comic-original.svg']
+    ['Comic', comicDataUri]
   ];
   const frames = [...html.matchAll(/<figure class="storybook-panel(?: [^"]*)?">\s*<img src="([^"]+)"[^>]*>\s*<figcaption>([^<]+)<\/figcaption>\s*<\/figure>/g)]
-    .map(match => [match[2], match[1].split('/').at(-1)]);
+    .map(match => [match[2], match[1] === comicDataUri ? comicDataUri : match[1].split('/').at(-1)]);
   assert.deepEqual(frames, expected);
   assert.match(css, /#guestPortal \.storybook-panel:nth-child\(3\) img\s*\{[^}]*object-position:\s*38% center/);
 });
@@ -73,5 +77,16 @@ test('authenticated Comic Polaroid uses unmistakable inked comic artwork', () =>
   const creatorEnd = html.indexOf('id="shapeView"', creatorStart);
   assert.ok(creatorStart >= 0 && creatorEnd > creatorStart);
   const collage = html.slice(creatorStart, creatorEnd);
-  assert.match(collage, /<figure class="polaroid">\s*<img src="\/assets\/story\/panel-comic-original\.svg"[^>]*\/>\s*<span>Comic<\/span>\s*<\/figure>/);
+  const comic = collage.match(/<figure class="polaroid">\s*<img src="([^"]+)"[^>]*\/>\s*<span>Comic<\/span>\s*<\/figure>/);
+  assert.equal(comic?.[1], comicDataUri);
+});
+
+
+test('approved comic artwork is embedded as a static image, never served as a standalone SVG', () => {
+  const html = readFileSync(new URL('../public/front_door.html', import.meta.url), 'utf8');
+  assert.equal(existsSync(new URL('../public/assets/story/panel-comic-original.svg', import.meta.url)), false);
+  assert.doesNotMatch(comicSource, /<(?:script|foreignObject|iframe|image|a|style)\b|\s(?:on[a-z]+|(?:xlink:)?href)\s*=/i);
+  for (const match of comicSource.matchAll(/url\(([^)]+)\)/g)) assert.match(match[1], /^#[A-Za-z0-9_-]+$/);
+  assert.equal(html.split(comicDataUri).length - 1, 2);
+  assert.equal(decodeURIComponent(comicDataUri.slice('data:image/svg+xml,'.length)), comicSource);
 });
