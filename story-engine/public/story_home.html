@@ -236,7 +236,11 @@
       try {
         const runResponse = await fetch(`/api/story-engine/workspaces/${encodeURIComponent(workspaceId)}/latest-run`, { headers });
         if (runResponse.ok) {
-          renderRun(await runResponse.json());
+          const run = await runResponse.json();
+          if (!run || typeof run.run_id !== 'string' || !run.run_id.trim() || run.workspace_id !== workspaceId) {
+            throw new Error('Run identity unavailable');
+          }
+          renderRun(run);
         } else if (runResponse.status === 404) {
           document.getElementById('progressMeta').textContent = 'Workspace ready · no Story Engine run yet';
           document.getElementById('progressSection').style.display = '';
