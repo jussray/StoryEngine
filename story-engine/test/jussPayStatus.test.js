@@ -97,3 +97,18 @@ test('mapping-only row remains unavailable',async()=>{
  const r=await observeJussPayCatalog({fetchImpl:async()=>Response.json([{id:'storyengine',purchaseStatus:'unavailable',offerConfigured:false,providerAvailabilityVerified:false}])});
  assert.equal(r.catalog_status,'unavailable');assert.equal(r.payment_verified,false);
 });
+
+test('unconfigured catalog entries cannot carry contradictory offer metadata', async () => {
+  const row = {id:'storyengine',purchaseStatus:'unavailable',offerConfigured:false,providerAvailabilityVerified:false};
+  for (const field of ['unitAmount','currency','interval','termsUrl','entitlements','introOffer','priceId','checkoutUrl']) {
+    const result = await observeJussPayCatalog({fetchImpl: async () => Response.json([{...row,[field]:null}])});
+    assert.equal(result.catalog_status,'unknown',field);
+    assert.equal(result.reason,'contradictory_offer_metadata',field);
+    assert.equal(result.checkout_enabled,false);
+    assert.equal(result.payment_verified,false);
+    assert.equal(result.entitlement_verified,false);
+  }
+  assert.equal(projectJussPayCatalog([row]).catalog_status,'unavailable');
+  assert.equal(projectJussPayCatalog([{...row,offerConfigured:true,unitAmount:1000}]).catalog_status,'unavailable');
+  assert.equal(projectJussPayCatalog([{...row,offerConfigured:true,purchaseStatus:'requires_provider_validation'}]).catalog_status,'requires_provider_validation');
+});

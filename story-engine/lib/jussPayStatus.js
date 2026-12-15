@@ -18,6 +18,7 @@ export function projectJussPayCatalog(payload) {
   if (rows.length !== 1) return status('unknown','ambiguous_product');
   const row = rows[0];
   if (row.providerAvailabilityVerified !== false || typeof row.offerConfigured !== 'boolean') return status('unknown','unsupported_provider_claim');
+  if (!row.offerConfigured && ['unitAmount','currency','interval','termsUrl','entitlements','introOffer','priceId','checkoutUrl'].some(field => Object.hasOwn(row, field))) return status('unknown','contradictory_offer_metadata');
   if (row.purchaseStatus === 'unavailable') return status('unavailable','provider_catalog_unavailable');
   if (row.purchaseStatus === 'requires_provider_validation' && row.offerConfigured === true) return status('requires_provider_validation','provider_validation_required');
   return status('unknown','unsupported_catalog_status');
