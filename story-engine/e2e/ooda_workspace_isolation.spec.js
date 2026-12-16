@@ -167,6 +167,17 @@ test('private draft EPUB download enforces workspace access and rejects incomple
   const button = page.getByRole('button',{name:'Download private draft EPUB'});
   await expect(button).toBeEnabled();
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
-  expect(download.suggestedFilename()).toBe('story.epub');
+  expect(download.suggestedFilename()).toBe('epub-proof.epub');
   await expect(page.locator('#pageStatus')).toContainText('Publication approval is separate');
+
+  // A run-status outage must not lock a saved, authorized manuscript.
+  await page.route('**/api/story-engine/workspaces/' + workspaceId + '/latest-run', route =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'offline' }) }));
+  await page.reload();
+  await expect(page.locator('#progressMeta')).toContainText('Run status unavailable');
+  await expect(page.locator('#storyTitle')).toHaveText('EPUB proof');
+  await expect(page.locator('#convertSection')).toBeHidden();
+  await expect(button).toBeEnabled();
+  const [offlineDownload] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  expect(offlineDownload.suggestedFilename()).toBe('epub-proof.epub');
 });

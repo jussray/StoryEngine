@@ -224,9 +224,23 @@
         document.getElementById('storyTitle').textContent = story.title || 'Your story';
         document.getElementById('storyMeta').textContent = [story.genre, story.mode].filter(Boolean).join(' · ');
 
+        document.getElementById('epubExport').disabled = false;
+      } catch (err) {
+        document.getElementById('storyTitle').textContent = 'Could not load your story.';
+        document.getElementById('pageStatus').textContent = err.message;
+        document.getElementById('pageStatus').className = 'status error';
+        return;
+      }
+
+      // A saved manuscript is independent of the optional AI run.
+      try {
         const runResponse = await fetch(`/api/story-engine/workspaces/${encodeURIComponent(workspaceId)}/latest-run`, { headers });
         if (runResponse.ok) {
-          renderRun(await runResponse.json());
+          const run = await runResponse.json();
+          if (!run || typeof run.run_id !== 'string' || !run.run_id.trim() || run.workspace_id !== workspaceId) {
+            throw new Error('Run identity unavailable');
+          }
+          renderRun(run);
         } else if (runResponse.status === 404) {
           document.getElementById('progressMeta').textContent = 'Workspace ready · no Story Engine run yet';
           document.getElementById('progressSection').style.display = '';
@@ -236,11 +250,14 @@
         }
 
         renderConversions();
-        document.getElementById('epubExport').disabled = false;
-      } catch (err) {
-        document.getElementById('storyTitle').textContent = 'Could not load your story.';
-        document.getElementById('pageStatus').textContent = err.message;
-        document.getElementById('pageStatus').className = 'status error';
+      } catch {
+        runId = null;
+        document.getElementById('runIdentity').textContent = '';
+        document.getElementById('draftSection').style.display = 'none';
+        document.getElementById('convertSection').style.display = 'none';
+        document.getElementById('progressFill').style.display = 'none';
+        document.getElementById('progressMeta').textContent = 'Run status unavailable · saved manuscript export remains separate';
+        document.getElementById('progressSection').style.display = '';
       }
     }
 
@@ -270,25 +287,38 @@
       button.disabled = true;
       status.textContent = 'Preparing private draft EPUB…';
       status.className = 'status';
+      let accessDenied = false;
       try {
-        const response = await fetch('/api/workspaces/' + encodeURIComponent(workspaceId) + '/exports/epub');
-        if (!response.ok) throw new Error(response.status === 422 ? 'Complete the saved chapters before exporting.' : 'EPUB export unavailable.');
-        if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/epub+zip') throw new Error('Unexpected export format.');
-        const url = URL.createObjectURL(await response.blob());
+        const response = await fetch('/api/workspaces/' + encodeURIComponent(workspaceId) + '/exports/epub', { cache: 'no-store' });
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          accessDenied = true;
+          throw new Error('Book access is unavailable. Reopen an authorized workspace to export.');
+        }
+        if (!response.ok) throw new Error(response.status === 422 ? 'Complete the saved chapters before exporting.' : 'EPUB export unavailable. Try again.');
+        if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/epub+zip') throw new Error('Unexpected export format.');
+        const book = await response.blob();
+        if (!book.size) throw new Error('The EPUB download is empty. Try again.');
+        const title = document.getElementById('storyTitle').textContent || '';
+        const stem = title.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100).replace(/-+$/g, '').toLowerCase();
+        const name = !stem || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem) ? 'story' : stem;
         const link = document.createElement('a');
-        link.href = url;
-        link.download = 'story.epub';
-        document.body.append(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        const url = URL.createObjectURL(book);
+        try {
+          link.href = url;
+          link.download = name + '.epub';
+          document.body.append(link);
+          link.click();
+        } finally {
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        }
         status.textContent = 'Private draft EPUB prepared. Publication approval is separate.';
         status.className = 'status ok';
       } catch (error) {
         status.textContent = error.message;
         status.className = 'status error';
       } finally {
-        button.disabled = false;
+        button.disabled = accessDenied;
       }
     }
     document.getElementById('epubExport').addEventListener('click', downloadEpub);
