@@ -7,6 +7,8 @@ const fingerprint = value => createHash('sha256').update(value).digest('hex');
 const SEARCH_METADATA = '639006d563b568b62855d199e2afbe9d22158723c87a210109910ab138eaa75a';
 const JAVASCRIPT_DETECTION = '94bfedc62ddc47d259f486dd6118ec7729241c031175a6fb90fc7a79dcd5459b';
 const WEB_ANALYTICS = 'ed71f4fd0ae8dbcf205622dd60763f666f239245714ffe7bebceec8cbfaf5dda';
+// Exact provider-observed head addition; unknown origins and scripts remain parity failures.
+const WEB_MCP_BRIDGE = '<script type="module" async fetchpriority="low" src="https://storyengine.jussco.company/.webmcp/bridge.js" data-packs="c2pa,mcp-server-client"></script>';
 
 function knownTailScript(script) {
   if (fingerprint(script) === WEB_ANALYTICS) return 'analytics';
@@ -26,9 +28,13 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
   const metadata = /<meta name="agent:instructions"[^>]*><meta name="agent:endpoint"[^>]*><meta name="agent:method"[^>]*><meta name="agent:documentation"[^>]*>/g;
   const head = html.slice(0, headEnd);
   const tagged = [...head.matchAll(metadata)];
-  if (tagged.length === 1 && fingerprint(tagged[0][0]) === SEARCH_METADATA &&
-      /^<link rel="stylesheet" href="\/brand\.css"\s*\/>/.test(head.slice(tagged[0].index + tagged[0][0].length))) {
-    html = head.replace(metadata, '') + html.slice(headEnd);
+  if (tagged.length === 1 && fingerprint(tagged[0][0]) === SEARCH_METADATA) {
+    const afterMetadata = head.slice(tagged[0].index + tagged[0][0].length);
+    const pinnedWebMcp = afterMetadata.startsWith(WEB_MCP_BRIDGE);
+    const suffix = pinnedWebMcp ? afterMetadata.slice(WEB_MCP_BRIDGE.length) : afterMetadata;
+    if (/^<link rel="stylesheet" href="\/brand\.css"\s*\/>/.test(suffix)) {
+      html = head.slice(0, tagged[0].index) + suffix + html.slice(headEnd);
+    }
   }
 
   const bodyEnd = html.lastIndexOf('</body>');
