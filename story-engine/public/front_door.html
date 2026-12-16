@@ -4,10 +4,11 @@
   <!-- LOCAL_ACCOUNT_PREVIEW -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StoryEngine — Your next world starts here</title>
+  <title>StoryEngine — Ready to tell a story?</title>
   <meta name="storyengine-manual-auth" content="true" />
   <link rel="stylesheet" href="/brand.css" />
   <link rel="stylesheet" href="/front-door-cinematic.css" />
+  <link rel="stylesheet" href="/storybook-entry.css" />
   <script src="/l99_auth.js"></script>
   <script src="/intent_router.js"></script>
   <style>
@@ -184,10 +185,26 @@
     <div class="portal-brand" aria-label="StoryEngine">
       <div class="portal-sigil" aria-hidden="true">✧</div>
       <h1 id="portalTitle" class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></h1>
-      <p>Turn ideas into visual stories.</p>
+      <p>Ready to tell a story?</p>
+    </div>
+    <div class="storybook-stage" aria-hidden="true">
+      <div class="storybook-glow"></div>
+      <div class="storybook-panels">
+        <figure class="storybook-panel"><img src="/assets/story/panel-headphones.jpg" alt="" width="236" height="281" /><figcaption>Anime</figcaption></figure>
+        <figure class="storybook-panel"><img src="/assets/story/panel-moonlit-castle.jpg" alt="" width="236" height="336" /><figcaption>Horror</figcaption></figure>
+        <figure class="storybook-panel"><img src="/assets/front-door/hero-art.jpg" alt="" width="1422" height="640" /><figcaption>Real Life</figcaption></figure>
+        <figure class="storybook-panel"><img src="/assets/story/panel-lanterns-cat.jpg" alt="" width="221" height="416" /><figcaption>Cartoon</figcaption></figure>
+        <figure class="storybook-panel storybook-panel--comic"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22400%22%20height%3D%22520%22%20viewBox%3D%220%200%20400%20520%22%20role%3D%22img%22%20aria-label%3D%22Original%20graphic%20comic%20book%20hero%20with%20speech%20bubble%22%3E%0A%3Cdefs%3E%3Cpattern%20id%3D%22dots%22%20width%3D%2215%22%20height%3D%2215%22%20patternUnits%3D%22userSpaceOnUse%22%3E%3Ccircle%20cx%3D%224%22%20cy%3D%224%22%20r%3D%223.5%22%20fill%3D%22%23122053%22%20opacity%3D%22.28%22%2F%3E%3C%2Fpattern%3E%3CclipPath%20id%3D%22crop%22%3E%3Crect%20x%3D%229%22%20y%3D%229%22%20width%3D%22382%22%20height%3D%22502%22%20rx%3D%226%22%2F%3E%3C%2FclipPath%3E%3C%2Fdefs%3E%0A%3Cg%20clip-path%3D%22url(%23crop)%22%3E%3Crect%20width%3D%22400%22%20height%3D%22520%22%20fill%3D%22%2326bce5%22%2F%3E%3Cpath%20d%3D%22M0%200H400V300L0%20450Z%22%20fill%3D%22%23ffaad4%22%2F%3E%3Cpath%20d%3D%22M0%20210%20400%2035V520H0Z%22%20fill%3D%22url(%23dots)%22%2F%3E%3Cpath%20d%3D%22M-20%20440%20170%20252%20255%20520H-20Z%22%20fill%3D%22%23ffda48%22%20stroke%3D%22%2317132d%22%20stroke-width%3D%2211%22%2F%3E%3Cpath%20d%3D%22M188%20440%20430%20284V540H132Z%22%20fill%3D%22%23db46aa%22%20stroke%3D%22%2317132d%22%20stroke-width%3D%2211%22%2F%3E%0A%3Cpath%20d%3D%22M110%20357q-8-128%2095-153%2093%203%20103%20121l-11%20111H116Z%22%20fill%3D%22%2316182f%22%20stroke%3D%22%23121026%22%20stroke-width%3D%2211%22%2F%3E%3Cpath%20d%3D%22M110%20380q-8-81%2058-128%2049-37%2098%2010%2034%2048%2017%20114l-68%2068Z%22%20fill%3D%22%239b563f%22%20stroke%3D%22%23131120%22%20stroke-width%3D%2211%22%2F%3E%3Cpath%20d%3D%22M123%20307q-47-95%205-158%2032-35%2066-24%2057-24%2091%2038%2029%2045%202%20112l-20-40q-42%2010-66-33-16%2050-78%2050Z%22%20fill%3D%22%2325152b%22%20stroke%3D%22%23151020%22%20stroke-width%3D%2212%22%2F%3E%3Cpath%20d%3D%22M141%20304q40-18%2066%206m21-7q29-18%2053-4%22%20fill%3D%22none%22%20stroke%3D%22%23151020%22%20stroke-width%3D%229%22%2F%3E%3Cellipse%20cx%3D%22168%22%20cy%3D%22316%22%20rx%3D%2211%22%20ry%3D%2215%22%20fill%3D%22%23fff%22%2F%3E%3Cellipse%20cx%3D%22255%22%20cy%3D%22316%22%20rx%3D%2211%22%20ry%3D%2215%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%22169%22%20cy%3D%22317%22%20r%3D%227%22%2F%3E%3Ccircle%20cx%3D%22255%22%20cy%3D%22317%22%20r%3D%227%22%2F%3E%3Cpath%20d%3D%22M198%20367q28%2019%2047-3%22%20fill%3D%22none%22%20stroke%3D%22%2343142b%22%20stroke-width%3D%228%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M132%20423q93-44%20169%2010l35%20120H54Z%22%20fill%3D%22%23ffb224%22%20stroke%3D%22%23111027%22%20stroke-width%3D%2213%22%2F%3E%3Cpath%20d%3D%22M147%20446q68%2028%20149-2%22%20fill%3D%22none%22%20stroke%3D%22%23ed4370%22%20stroke-width%3D%2216%22%2F%3E%0A%3Cpath%20d%3D%22M14%2039%2067%2025%2099%2049%20128%2013%20162%2042%20215%2021%20232%2077%20273%2090%20244%20125%20280%20155%20221%20158%20196%20192%20164%20149%20110%20165%20100%20117%2043%20111%2061%2072Z%22%20fill%3D%22%23fff6d8%22%20stroke%3D%22%23151129%22%20stroke-width%3D%2211%22%2F%3E%3Ctext%20x%3D%2250%22%20y%3D%22112%22%20font-family%3D%22system-ui%2Csans-serif%22%20font-size%3D%2243%22%20font-weight%3D%22900%22%20fill%3D%22%23ec2f7f%22%20stroke%3D%22%23151129%22%20stroke-width%3D%222%22%20paint-order%3D%22stroke%22%3EWOW!%3C%2Ftext%3E%3Cpath%20d%3D%22M300%2020l27%2037%2043-7-20%2038%2034%2039-50-3-29%2041-6-49-40-18%2042-22Z%22%20fill%3D%22%23fce849%22%20stroke%3D%22%23151129%22%20stroke-width%3D%229%22%2F%3E%3C%2Fg%3E%3Crect%20x%3D%226%22%20y%3D%226%22%20width%3D%22388%22%20height%3D%22508%22%20rx%3D%227%22%20fill%3D%22none%22%20stroke%3D%22%23171027%22%20stroke-width%3D%2212%22%2F%3E%0A%3C%2Fsvg%3E" alt="" width="400" height="520" /><figcaption>Comic</figcaption></figure>
+      </div>
+      <div class="storybook-open">
+        <div class="storybook-page storybook-page--left"></div>
+        <div class="storybook-page storybook-page--right"></div>
+        <div class="storybook-book-spine"></div>
+        <div class="storybook-turning-page"></div>
+      </div>
     </div>
     <div class="portal-entry">
-      <p class="portal-script">Same Moments. New Worlds. ♡</p>
+      <p class="portal-script">Same moments. New worlds.</p>
       <button type="button" id="enterBtn" class="portal-action">Enter StoryEngine <span aria-hidden="true">→</span></button>
     </div>
   </section>
@@ -197,7 +214,7 @@
     <div class="login-shade" aria-hidden="true"></div>
     <header class="login-brand">
       <span class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></span>
-      <p>Turn ideas into visual stories.</p>
+      <p>Ready to tell a story?</p>
     </header>
     <div class="login-glass">
       <p class="login-eyebrow">✧ Welcome back</p>
@@ -265,7 +282,7 @@
           <span>Cartoon</span>
         </figure>
         <figure class="polaroid">
-          <img src="/assets/story/panel-dragon.jpg" alt="" width="246" height="281" loading="lazy" />
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22400%22%20height%3D%22520%22%20viewBox%3D%220%200%20400%20520%22%20role%3D%22img%22%20aria-label%3D%22Original%20graphic%20comic%20book%20hero%20with%20speech%20bubble%22%3E%0A%3Cdefs%3E%3Cpattern%20id%3D%22dots%22%20width%3D%2215%22%20height%3D%2215%22%20patternUnits%3D%22userSpaceOnUse%22%3E%3Ccircle%20cx%3D%224%22%20cy%3D%224%22%20r%3D%223.5%22%20fill%3D%22%23122053%22%20opacity%3D%22.28%22%2F%3E%3C%2Fpattern%3E%3CclipPath%20id%3D%22crop%22%3E%3Crect%20x%3D%229%22%20y%3D%229%22%20width%3D%22382%22%20height%3D%22502%22%20rx%3D%226%22%2F%3E%3C%2FclipPath%3E%3C%2Fdefs%3E%0A%3Cg%20clip-path%3D%22url(%23crop)%22%3E%3Crect%20width%3D%22400%22%20height%3D%22520%22%20fill%3D%22%2326bce5%22%2F%3E%3Cpath%20d%3D%22M0%200H400V300L0%20450Z%22%20fill%3D%22%23ffaad4%22%2F%3E%3Cpath%20d%3D%22M0%20210%20400%2035V520H0Z%22%20fill%3D%22url(%23dots)%22%2F%3E%3Cpath%20d%3D%22M-20%20440%20170%20252%20255%20520H-20Z%22%20fill%3D%22%23ffda48%22%20stroke%3D%22%2317132d%22%20stroke-width%3D%2211%22%2F%3E%3Cpath%20d%3D%22M188%20440%20430%20284V540H132Z%22%20fill%3D%22%23db46aa%22%20stroke%3D%22%2317132d%22%20stroke-width%3D%2211%22%2F%3E%0A%3Cpath%20d%3D%22M110%20357q-8-128%2095-153%2093%203%20103%20121l-11%20111H116Z%22%20fill%3D%22%2316182f%22%20stroke%3D%22%23121026%22%20stroke-width%3D%2211%22%2F%3E%3Cpath%20d%3D%22M110%20380q-8-81%2058-128%2049-37%2098%2010%2034%2048%2017%20114l-68%2068Z%22%20fill%3D%22%239b563f%22%20stroke%3D%22%23131120%22%20stroke-width%3D%2211%22%2F%3E%3Cpath%20d%3D%22M123%20307q-47-95%205-158%2032-35%2066-24%2057-24%2091%2038%2029%2045%202%20112l-20-40q-42%2010-66-33-16%2050-78%2050Z%22%20fill%3D%22%2325152b%22%20stroke%3D%22%23151020%22%20stroke-width%3D%2212%22%2F%3E%3Cpath%20d%3D%22M141%20304q40-18%2066%206m21-7q29-18%2053-4%22%20fill%3D%22none%22%20stroke%3D%22%23151020%22%20stroke-width%3D%229%22%2F%3E%3Cellipse%20cx%3D%22168%22%20cy%3D%22316%22%20rx%3D%2211%22%20ry%3D%2215%22%20fill%3D%22%23fff%22%2F%3E%3Cellipse%20cx%3D%22255%22%20cy%3D%22316%22%20rx%3D%2211%22%20ry%3D%2215%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%22169%22%20cy%3D%22317%22%20r%3D%227%22%2F%3E%3Ccircle%20cx%3D%22255%22%20cy%3D%22317%22%20r%3D%227%22%2F%3E%3Cpath%20d%3D%22M198%20367q28%2019%2047-3%22%20fill%3D%22none%22%20stroke%3D%22%2343142b%22%20stroke-width%3D%228%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M132%20423q93-44%20169%2010l35%20120H54Z%22%20fill%3D%22%23ffb224%22%20stroke%3D%22%23111027%22%20stroke-width%3D%2213%22%2F%3E%3Cpath%20d%3D%22M147%20446q68%2028%20149-2%22%20fill%3D%22none%22%20stroke%3D%22%23ed4370%22%20stroke-width%3D%2216%22%2F%3E%0A%3Cpath%20d%3D%22M14%2039%2067%2025%2099%2049%20128%2013%20162%2042%20215%2021%20232%2077%20273%2090%20244%20125%20280%20155%20221%20158%20196%20192%20164%20149%20110%20165%20100%20117%2043%20111%2061%2072Z%22%20fill%3D%22%23fff6d8%22%20stroke%3D%22%23151129%22%20stroke-width%3D%2211%22%2F%3E%3Ctext%20x%3D%2250%22%20y%3D%22112%22%20font-family%3D%22system-ui%2Csans-serif%22%20font-size%3D%2243%22%20font-weight%3D%22900%22%20fill%3D%22%23ec2f7f%22%20stroke%3D%22%23151129%22%20stroke-width%3D%222%22%20paint-order%3D%22stroke%22%3EWOW!%3C%2Ftext%3E%3Cpath%20d%3D%22M300%2020l27%2037%2043-7-20%2038%2034%2039-50-3-29%2041-6-49-40-18%2042-22Z%22%20fill%3D%22%23fce849%22%20stroke%3D%22%23151129%22%20stroke-width%3D%229%22%2F%3E%3C%2Fg%3E%3Crect%20x%3D%226%22%20y%3D%226%22%20width%3D%22388%22%20height%3D%22508%22%20rx%3D%227%22%20fill%3D%22none%22%20stroke%3D%22%23171027%22%20stroke-width%3D%2212%22%2F%3E%0A%3C%2Fsvg%3E" alt="" width="400" height="520" loading="lazy" />
           <span>Comic</span>
         </figure>
       </div>

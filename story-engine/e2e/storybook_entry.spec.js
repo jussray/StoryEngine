@@ -1,0 +1,67 @@
+import {test, expect} from '@playwright/test';
+
+test('storybook entrance displays five visibly distinct genres and approved slogan', async ({page}) => {
+  await page.goto('/front_door.html');
+  const portal = page.locator('#guestPortal');
+  await expect(portal).toBeVisible();
+  await expect(page.getByRole('heading',{name:'StoryEngine'}).first()).toBeVisible();
+  await expect(portal).toContainText('Ready to tell a story?');
+  const panels = portal.locator('.storybook-panel');
+  await expect(panels).toHaveCount(5);
+  await expect(panels.locator('figcaption')).toHaveText(['Anime','Horror','Real Life','Cartoon','Comic']);
+  await expect.poll(() => panels.locator('img').evaluateAll(
+    images => images.every(img => img.complete && img.naturalWidth > 0)
+  )).toBe(true);
+  await expect(portal.locator('.storybook-open')).toBeVisible();
+  await expect(page.locator('#creatorShell')).toBeHidden();
+  await expect(page.locator('#guestLogin')).toBeHidden();
+});
+
+for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+  test('storybook portal and auth remain usable at '+viewport.width+'px', async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/front_door.html');
+    await expect(page.locator('#enterBtn')).toBeVisible();
+    await page.locator('#enterBtn').click();
+    await expect(page.locator('#guestLogin')).toBeVisible();
+    await expect(page.locator('#creatorShell')).toBeHidden();
+    await expect(page.locator('#loginAccessKey')).toBeVisible();
+    await expect(page.locator('#loginBtn')).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 2
+    );
+    expect(overflow).toBe(false);
+  });
+}
+
+test('storybook respects reduced motion', async ({page}) => {
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/front_door.html');
+  const animation = await page.locator('.storybook-turning-page').evaluate(
+    el => getComputedStyle(el).animationName
+  );
+  expect(animation).toBe('none');
+});
+
+test('public signup is not invented by the visual redesign', async ({page}) => {
+  await page.goto('/front_door.html');
+  await expect(page.getByRole('link',{name:'Create an account with email'})).toHaveCount(0);
+  await expect(page.locator('#creatorShell')).toBeHidden();
+});
+
+for (const viewport of [{width: 1440, height: 900}, {width: 390, height: 844}]) {
+  test('storybook title sits BELOW its emerging story panels at '+viewport.width+'px', async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/front_door.html');
+    const [panels, title, enter] = await Promise.all([
+      page.locator('#guestPortal .storybook-stage').boundingBox(),
+      page.locator('#guestPortal .portal-brand').boundingBox(),
+      page.locator('#guestPortal .portal-entry').boundingBox()
+    ]);
+    expect(panels).not.toBeNull();
+    expect(title).not.toBeNull();
+    expect(enter).not.toBeNull();
+    expect(title.y).toBeGreaterThanOrEqual(panels.y + panels.height - 3);
+    expect(enter.y).toBeGreaterThanOrEqual(title.y + title.height - 3);
+  });
+}

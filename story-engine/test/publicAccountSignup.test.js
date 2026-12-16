@@ -136,10 +136,10 @@ test('callback validates confirmation only once under concurrent requests and ne
   const f=fixture(t);
   const cookie=resultCookie(await f.start());
   const all=await Promise.all([f.confirm(cookie),f.confirm(cookie)]);
-  assert.deepEqual(all.map(a=>a.headers.location).sort(),['/',SIGNUP_UNAVAILABLE]);
+  assert.deepEqual(all.map(a=>a.headers.location).sort(),['/?view=login',SIGNUP_UNAVAILABLE]);
   assert.ok(all.every(a=>a.status===303 && !a.headers.location.includes(code)));
-  const allowed=all.find(a=>a.headers.location==='/');
-  assert.equal(allowed.headers.location,'/');
+  const allowed=all.find(a=>a.headers.location==='/?view=login');
+  assert.equal(allowed.headers.location,'/?view=login');
   assert.match(allowed.headers['set-cookie'],/Max-Age=0/);
   assert.ok(!allowed.headers['set-cookie'].includes('l99_session'));
   assert.equal(allowed.headers['referrer-policy'],'no-referrer');

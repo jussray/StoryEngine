@@ -10,6 +10,7 @@ const env = {
   STORYENGINE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test'
 };
 const id = '123e4567-e89b-42d3-a456-426614174000';
+const syntheticPassword = () => 'x'.repeat(24);
 
 test('auth configuration fails closed and cannot accept a service key or arbitrary origin', () => {
   assert.equal(resolvePublicAuthTarget({}), null);
@@ -43,7 +44,7 @@ test('missing provider, unverified email, anonymous identity and provider errors
 
 test('password exchange verifies the issued token on the configured project and returns identity only', async () => {
   const calls = [];
-  const result = await authenticatePublicAccountPassword(' Reader@example.test ', ' synthetic password ', {env, fetchImpl: async (url, opts) => {
+  const result = await authenticatePublicAccountPassword(' Reader@example.test ', (' ' + syntheticPassword() + ' '), {env, fetchImpl: async (url, opts) => {
     calls.push(url);
     assert.equal(opts.redirect, 'error');
     assert.equal(opts.headers.apikey, env.STORYENGINE_SUPABASE_PUBLISHABLE_KEY);
@@ -53,7 +54,7 @@ test('password exchange verifies the issued token on the configured project and 
       return new Response(null, {status:204});
     }
     if (opts.method === 'POST') {
-      assert.deepEqual(JSON.parse(opts.body), {email:'Reader@example.test', password:' synthetic password '});
+      assert.deepEqual(JSON.parse(opts.body), {email:'Reader@example.test', password:(' ' + syntheticPassword() + ' ')});
       return Response.json({access_token:'synthetic-token', refresh_token:'not-returned', user:{id:'untrusted'}});
     }
     assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
@@ -66,18 +67,18 @@ test('password exchange verifies the issued token on the configured project and 
 test('password exchange refuses malformed input before contacting the provider', async () => {
   let calls = 0;
   const fetchImpl = async () => { calls++; return new Response('', {status:500}); };
-  assert.equal(await authenticatePublicAccountPassword('not-an-email', 'test', {env, fetchImpl}), null);
+  assert.equal(await authenticatePublicAccountPassword('not-an-email', syntheticPassword(), {env, fetchImpl}), null);
   assert.equal(await authenticatePublicAccountPassword('a@b.test', 'x'.repeat(1025), {env, fetchImpl}), null);
-  assert.equal(await authenticatePublicAccountPassword('a@b.test', 'test', {env:{}, fetchImpl}), null);
+  assert.equal(await authenticatePublicAccountPassword('a@b.test', syntheticPassword(), {env:{}, fetchImpl}), null);
   assert.equal(calls, 0);
 });
 
 test('password exchange never grants identity for provider rejection, unverified email, or enrolled MFA', async () => {
   for (const status of [401, 429, 503]) {
-    assert.equal(await authenticatePublicAccountPassword('a@b.test', 'test', {env, fetchImpl:async () => new Response('', {status})}), null);
+    assert.equal(await authenticatePublicAccountPassword('a@b.test', syntheticPassword(), {env, fetchImpl:async () => new Response('', {status})}), null);
   }
   for (const extra of [{email_confirmed_at:null}, {factors:[{status:'verified'}]}, {factors:{}}]) {
-    assert.equal(await authenticatePublicAccountPassword('a@b.test', 'test', {env, fetchImpl:async (_url, opts) =>
+    assert.equal(await authenticatePublicAccountPassword('a@b.test', syntheticPassword(), {env, fetchImpl:async (_url, opts) =>
       opts.method === 'POST' ? Response.json({access_token:'synthetic'}) :
         Response.json({id, email_confirmed_at:'2026-12-07T00:00:00Z', is_anonymous:false, ...extra})
     }), null);
@@ -85,7 +86,7 @@ test('password exchange never grants identity for provider rejection, unverified
 });
 
 test('signup and recovery prepare distinct PKCE email requests with fixed StoryEngine callback targets', () => {
-  const signup = preparePublicAccountEmailRequest('signup', {email:' Reader@example.test ', password:'synthetic password'}, {env});
+  const signup = preparePublicAccountEmailRequest('signup', {email:' Reader@example.test ', password:syntheticPassword()}, {env});
   const recovery = preparePublicAccountEmailRequest('recovery', {email:'reader@example.test'}, {env});
   assert.equal(new URL(signup.url).origin, env.SUPABASE_URL);
   assert.equal(new URL(signup.url).pathname, '/auth/v1/signup');

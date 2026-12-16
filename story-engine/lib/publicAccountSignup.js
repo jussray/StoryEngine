@@ -60,8 +60,37 @@ function redirect(res, path) {
 
 function signupDocument(nonce) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create a StoryEngine account</title>
-<style>body{margin:0;background:#131525;color:#f5eee8;font:1rem/1.5 system-ui}main{max-width:28rem;padding:2rem;margin:8vh auto}a{color:#f3ca82}label,input,button{display:block}label{margin-top:1rem}input,button{box-sizing:border-box;width:100%;padding:.7rem;font:inherit}button{margin-top:1rem}a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #f3ca82;outline-offset:3px}</style></head>
-<body><main><a href="/">StoryEngine sign-in</a><h1>Create your account</h1><p>Confirm your email before signing in. Open the link in the same browser.</p>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;color:#fff3fd;font:1rem/1.55 system-ui;background:
+radial-gradient(ellipse 49% 39% at 52% 20%,rgba(220,90,255,.26),transparent 90%),
+radial-gradient(ellipse 64% 44% at 87% 91%,rgba(63,209,255,.2),transparent 85%),
+linear-gradient(145deg,#120924 10%,#252048 56%,#0a102d 100%)}
+body:before{content:'✧   ✦   ✧';position:fixed;top:3%;left:0;right:0;text-align:center;color:#e8b4ff;font-size:clamp(2rem,6vw,4rem);opacity:.65;letter-spacing:2rem;pointer-events:none}
+main{position:relative;width:min(32rem,calc(100% - 2rem));padding:clamp(1.5rem,4.3vw,2.6rem);margin:clamp(4.2rem,12vh,8rem) auto 2rem;
+border:1px solid rgba(255,226,253,.48);border-radius:1.5rem;
+background:linear-gradient(135deg,rgba(45,21,82,.55),rgba(16,26,55,.58));
+backdrop-filter:blur(22px) saturate(135%);-webkit-backdrop-filter:blur(22px) saturate(135%);
+box-shadow:0 24px 70px rgba(2,2,15,.55),inset 0 1px rgba(255,255,255,.24)}
+main:before{content:'✧ 📖 ✧';display:block;text-align:center;color:#ffe6ba;letter-spacing:.25em;font-size:2.6rem;margin:0 0 .2rem}
+a{color:#c9eaff;text-decoration:underline;text-underline-offset:3px}
+main>a{font-size:.85rem;color:#ffe5ff}
+h1{font:400 clamp(2rem,6vw,2.6rem)/1.12 Georgia,serif;letter-spacing:-.035em;margin:.75rem 0}
+p{color:#e3daef} .storyline{font:italic 1.3rem Georgia,serif;color:#ffd3f7;margin:.7rem 0}
+form{margin-top:1.5rem}label,input,button{display:block}label{margin-top:1rem;font-weight:600}
+input,button{width:100%;padding:.84rem 1rem;font:inherit;border-radius:.8rem}
+input{margin-top:.36rem;color:white;border:1px solid rgba(235,208,255,.36);background:rgba(18,15,47,.46)}
+button{margin-top:1.5rem;color:#160b26;font-weight:750;cursor:pointer;border:0;
+background:linear-gradient(90deg,#ff73d6,#b47dff 51%,#60d7ff);
+box-shadow:0 3px 25px rgba(235,93,255,.4)}
+button:disabled{opacity:.5;cursor:progress}
+a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #a5f0ff;outline-offset:3px}
+#signup-status{min-height:2rem}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){main{background:#24153d}}
+</style></head>
+<body><main><a href="/">← StoryEngine sign-in</a><p class="storyline">Ready to tell a story?</p><h1>Create your account</h1><p>Confirm your email before signing in. Open the link in the same browser.</p>
 <form id="signup" method="post" action="${SIGNUP_START}"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
 <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required>
 <button type="submit">Send confirmation link</button></form><p id="signup-status" role="status" aria-live="polite"></p></main>
@@ -162,7 +191,7 @@ export function createPublicSignupHandlers({db, env = process.env, fetchImpl = g
       let result;
       try {result = await confirmPublicAccountSignup({store:store(),browserToken:handle,code:codes[0]}, {env,fetchImpl});}
       catch {result = {confirmed:false};}
-      return redirect(res,result.confirmed ? '/' : SIGNUP_UNAVAILABLE);
+      return redirect(res,result.confirmed ? '/?view=login' : SIGNUP_UNAVAILABLE);
     }
   };
 }
