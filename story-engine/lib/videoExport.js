@@ -19,8 +19,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { getStoryVideoJob } from './videoEngine.js';
 import { log } from '../models/eventModel.js';
 
-const EXPORT_SCHEMA_VERSION = '1.1.0';
-const RENDERER_VERSION = 'ffmpeg_ffprobe_ken_burns_v2';
+const EXPORT_SCHEMA_VERSION = '1.2.0';
+const RENDERER_VERSION = 'ffmpeg_ffprobe_ken_burns_espeak_v3';
 const DEFAULT_SCENE_COUNT = 6;
 const DEFAULT_DURATION_SECONDS = 30;
 const DEFAULT_FPS = 30;
@@ -41,7 +41,7 @@ function clampInt(value, min, max, fallback) {
 }
 
 function hash(value) {
-  return createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
+  return createHash('sha256').update(Buffer.isBuffer(value) || typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
 }
 
 function ffmpegBinary() {
@@ -52,6 +52,48 @@ function ffprobeBinary() {
   return text(process.env.L99_VIDEO_FFPROBE_BINARY, 'ffprobe');
 }
 
+function detectNarration() {
+  if (/^(off|false|0)$/i.test(text(process.env.L99_VIDEO_NARRATION))) return null;
+  const binary = text(process.env.L99_VIDEO_ESPEAK_BINARY, 'espeak-ng');
+  const probe = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 3000 });
+  return probe.status === 0 ? { binary, version: text(probe.stdout || probe.stderr, binary) } : null;
+}
+function abortCheck(signal) {
+  if (signal?.aborted) throw Object.assign(new Error('Video export aborted.'), {code:'EXPORT_ABORTED'});
+}
+async function runMedia(binary,args,signal) {
+  abortCheck(signal);
+  return new Promise((resolveRun,rejectRun)=>{
+    const child=spawn(binary,args,{stdio:['ignore','ignore','pipe'],signal});
+    let stderr='';
+    child.stderr.on('data',chunk=>{if(stderr.length<4*1024*1024) stderr+=chunk.toString();});
+    child.once('error',error=>{if(!signal?.aborted) rejectRun(error);});
+    child.once('close',code=>{if(signal?.aborted) rejectRun(Object.assign(new Error('Video export aborted.'),{code:'EXPORT_ABORTED'}));else resolveRun({code,stderr});});
+  });
+}
+async function narrationTrack(scenes,tts,temp,signal,progress) {
+  if (!tts) return {path:null,count:0};
+  const paths=[];let count=0;
+  for (const [i,scene] of scenes.entries()) {
+    abortCheck(signal);
+    const raw=join(temp,'raw-'+i+'.wav'), out=join(temp,'audio-'+i+'.wav'), script=join(temp,'text-'+i+'.txt');
+    writeFileSync(script,scene.narration);
+    const speed=Math.min(400,Math.max(155,Math.ceil(scene.narration.split(/\s+/).length*60/scene.duration_seconds)));
+    const voice=await runMedia(tts.binary,['-v','en-us','-s',String(speed),'-w',raw,'-f',script],signal);
+    let padded=null;
+    if(voice.code===0 && existsSync(raw)) padded=await runMedia(ffmpegBinary(),['-y','-v','error','-i',raw,'-af','apad','-t',String(scene.duration_seconds),'-ar','44100','-ac','2',out],signal);
+    if(padded?.code===0 && existsSync(out)) count++;
+    else {
+      const silent=await runMedia(ffmpegBinary(),['-y','-v','error','-f','lavfi','-i','anullsrc=r=44100:cl=stereo','-t',String(scene.duration_seconds),out],signal);
+      if(silent.code!==0) throw new Error('Silent scene audio failed.');
+    }
+    paths.push(out);progress('narration',i+1,scenes.length);
+  }
+  const path=join(temp,'narration.wav');
+  const args=['-y','-v','error',...paths.flatMap(p=>['-i',p]),'-filter_complex',paths.map((_,i)=>'['+i+':a]').join('')+'concat=n='+paths.length+':v=0:a=1[out]','-map','[out]',path];
+  if((await runMedia(ffmpegBinary(),args,signal)).code!==0) throw new Error('Narration assembly failed.');
+  return {path,count};
+}
 function outputDirectory() {
   return resolve(process.env.L99_VIDEO_OUTPUT_DIR || join(process.cwd(), 'var', 'video-exports'));
 }
@@ -70,7 +112,7 @@ function probeRenderedMedia(filePath, expected) {
   const result = spawnSync(ffprobeBinary(), [
     '-v', 'error',
     '-show_entries', 'format=duration:stream=index,codec_type,codec_name,width,height',
-    '-of', 'json',
+    '-show_chapters', '-of', 'json',
     filePath
   ], { encoding: 'utf8' });
   if (result.error || result.status !== 0) {
@@ -96,7 +138,9 @@ function probeRenderedMedia(filePath, expected) {
   if (!Number.isFinite(duration) || Math.abs(duration - expected.duration_seconds) > 0.25) {
     throw new Error(`ffprobe verification failed: expected ${expected.duration_seconds}s, received ${duration || 0}s.`);
   }
+  if (!Array.isArray(probe.chapters) || probe.chapters.length !== expected.scene_count) throw new Error('ffprobe verification failed: chapter count mismatch.');
   return {
+    chapters: probe.chapters.length,
     verifier: 'ffprobe',
     verified: true,
     duration_seconds: duration,
@@ -265,7 +309,7 @@ function captionsFor(scenes) {
   }).join('\n');
 }
 
-function exportFingerprint(job, options) {
+function exportFingerprint(job, options, tts) {
   return hash({
     schema_version: EXPORT_SCHEMA_VERSION,
     renderer: RENDERER_VERSION,
@@ -278,7 +322,8 @@ function exportFingerprint(job, options) {
     height: options.height,
     provider_generation: false,
     verification: 'ffprobe_required',
-    narration_mode: 'caption_track_with_silent_audio_fallback'
+    narration_mode: tts ? 'local_tts' : 'silent_fallback',
+    tts_version: tts?.version || null
   });
 }
 
@@ -337,7 +382,11 @@ export async function renderStoryVideoExport(db, jobId, input = {}) {
     throw new Error('duration_seconds must divide evenly by scene_count for deterministic export.');
   }
 
-  const fingerprint = exportFingerprint(job, options);
+  const signal=input.signal;
+  const progress=(phase,current,total)=>{try{input.onProgress?.({phase,current,total,percent:Math.round(current/total*100)});}catch{}};
+  abortCheck(signal);
+  const tts=detectNarration();
+  const fingerprint = exportFingerprint(job, options, tts);
   const existing = db.prepare('SELECT * FROM story_video_exports WHERE job_id=? AND fingerprint=?').get(jobId, fingerprint);
   if (existing?.status === 'complete' && existing.output_path && existsSync(existing.output_path)) {
     return hydrate(existing, true);
@@ -369,14 +418,18 @@ export async function renderStoryVideoExport(db, jobId, input = {}) {
     writeFileSync(concatPath, framePaths.map(file => `file '${file.replaceAll("'", "'\\''")}'`).join('\n') + '\n', 'utf8');
     const captionsPath = join(temp, 'captions.srt');
     writeFileSync(captionsPath, captionsFor(scenes), 'utf8');
+    const chaptersPath=join(temp,'chapters.ffmeta');
+    let elapsed=0;
+    writeFileSync(chaptersPath,';FFMETADATA1\n'+scenes.map((scene,i)=>{const start=Math.round(elapsed*1000);elapsed+=scene.duration_seconds;return '[CHAPTER]\nTIMEBASE=1/1000\nSTART='+start+'\nEND='+Math.round(elapsed*1000)+'\ntitle=Scene '+(i+1)+'\n';}).join(''));
+    const narration=await narrationTrack(scenes,tts,temp,signal,progress);
     const tempOutput = join(temp, 'render.mp4');
     const framesPerScene = Math.round((options.duration_seconds / options.scene_count) * options.fps);
     const filter = `zoompan=z='min(zoom+0.0008,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${framesPerScene}:s=${options.width}x${options.height}:fps=${options.fps}`;
     const args = [
       '-hide_banner', '-loglevel', 'error', '-y',
       '-f', 'concat', '-safe', '0', '-i', concatPath,
-      '-f', 'lavfi', '-t', String(options.duration_seconds), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
-      '-i', captionsPath,
+      ...(narration.path ? ['-i',narration.path] : ['-f','lavfi','-t',String(options.duration_seconds),'-i','anullsrc=channel_layout=stereo:sample_rate=44100']),
+      '-i', captionsPath, '-f','ffmetadata','-i',chaptersPath,'-map_chapters','3',
       '-map', '0:v:0', '-map', '1:a:0', '-map', '2:s:0',
       '-vf', filter,
       '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
@@ -384,19 +437,14 @@ export async function renderStoryVideoExport(db, jobId, input = {}) {
       '-c:s', 'mov_text', '-metadata:s:s:0', 'language=eng',
       '-t', String(options.duration_seconds), '-movflags', '+faststart', tempOutput
     ];
-    const rendered = await new Promise((resolveRender, rejectRender) => {
-      const child = spawn(ffmpegBinary(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
-      let stderr = '';
-      child.stderr.on('data', chunk => {
-        if (stderr.length < 4 * 1024 * 1024) stderr += chunk.toString();
-      });
-      child.on('error', rejectRender);
-      child.on('close', code => resolveRender({ code, stderr }));
-    });
+    progress('encode',0,1);
+    const rendered = await runMedia(ffmpegBinary(),args,signal);
+    abortCheck(signal);
     if (rendered.code !== 0 || !existsSync(tempOutput)) {
       throw new Error(`ffmpeg export failed: ${text(rendered.stderr, 'unknown ffmpeg error')}`);
     }
     const mediaProbe = probeRenderedMedia(tempOutput, options);
+    abortCheck(signal);
     try { renameSync(tempOutput, finalPath); } catch (error) { if (error.code !== 'EXDEV') throw error; copyFileSync(tempOutput, finalPath); }
     const bytes = readFileSync(finalPath);
     const receipt = {
@@ -417,7 +465,8 @@ export async function renderStoryVideoExport(db, jobId, input = {}) {
       frame_source: 'deterministic_storyboard_fallback',
       motion: 'ken_burns_zoompan',
       captions: { format: 'mov_text', embedded: true, source: 'shot_narration' },
-      voiceover: { status: 'provider_not_configured', audio_track: 'silent_fallback', narration_preserved_in_captions: true },
+      chapters: { embedded:true,count:mediaProbe.chapters },
+      voiceover: { status: narration.count===scenes.length?'tts_synthesized':narration.count?'tts_partial':tts?'tts_empty_narration':'tts_unavailable', audio_track:narration.count?'local_tts':'silent_fallback',espeak_version:tts?.version||null,scenes_synthesized:narration.count,scenes_total:scenes.length,narration_preserved_in_captions:true },
       provider_generation: false,
       provider_cost_usd: 0,
       retry_policy: 'idempotent_by_source_revision_blueprint_and_render_profile',
@@ -433,8 +482,10 @@ export async function renderStoryVideoExport(db, jobId, input = {}) {
       event_type: 'video.export.completed',
       payload: { export_id: exportId, job_id: jobId, fingerprint, content_hash: receipt.content_hash, byte_size: receipt.byte_size, provider_cost_usd: 0, media_verified: true }
     });
+    progress('complete',1,1);
     return getStoryVideoExport(db, exportId);
   } catch (error) {
+    rmSync(finalPath,{force:true});
     const failure = {
       schema_version: EXPORT_SCHEMA_VERSION,
       export_id: exportId,
