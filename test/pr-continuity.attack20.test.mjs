@@ -12,6 +12,7 @@ import {
   replaceManagedBlock,
   continuityBlock,
   collectRolloverOrder,
+  detectorState,
   sameRepositoryPull,
 } from '../scripts/pr-continuity.mjs';
 
@@ -83,4 +84,12 @@ test('base movement during comparison invalidates the observation', async () => 
 test('missing live base fails before compare rather than trusting snapshot', async () => {
   const candidate = pr(1, 'main', 'feature');
   await assert.rejects(resolveLiveBaseComparison(repo, candidate, async () => null, async () => assert.fail('compare must not run')), /LIVE_BASE_SHA_REQUIRED/);
+});
+
+test("detector-only rollover classifies without writing or failing", () => {
+  assert.equal(detectorState("ahead"), "CURRENT");
+  assert.equal(detectorState("identical"), "CURRENT");
+  assert.equal(detectorState("behind"), "STALE_BASE");
+  assert.equal(detectorState("diverged"), "STALE_BASE");
+  assert.equal(detectorState("ahead", false), "BLOCKED_FORK");
 });
