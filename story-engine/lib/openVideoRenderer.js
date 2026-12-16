@@ -444,6 +444,12 @@ export function ensureOpenVideoRendererSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_video_open_renders_job ON story_video_open_renders(job_id, shot_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_video_open_renders_cookie ON story_video_open_renders(job_id, continuity_cookie, status);
 
+    CREATE TABLE IF NOT EXISTS story_video_cost_ledger (
+      entry_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+      render_id TEXT NOT NULL UNIQUE, shot_id TEXT NOT NULL, cost_class TEXT NOT NULL,
+      attestation_json TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_video_cost_ledger_job ON story_video_cost_ledger(job_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS story_video_render_failures (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       failure_id TEXT NOT NULL UNIQUE,
@@ -470,6 +476,9 @@ export function ensureOpenVideoRendererSchema(db) {
   ensureColumn(db, 'story_video_render_failures', 'render_id', 'TEXT');
 }
 
+function recordZeroCostLedger(db, job, renderId, shotId, costClass, attestation) {
+  db.prepare('INSERT INTO story_video_cost_ledger (entry_id,job_id,workspace_id,render_id,shot_id,cost_class,attestation_json,created_at) VALUES (?,?,?,?,?,?,?,?)').run(randomUUID(),job.job_id,job.workspace_id,renderId,shotId,costClass,JSON.stringify(attestation),Date.now());
+}
 function recordFailure(db, job, { shot_id = null, render_id = null, failure_class, message }) {
   ensureOpenVideoRendererSchema(db);
   const continuity = createContinuityCookie(job);
@@ -513,6 +522,7 @@ function publicRender(row, job = null) {
     editorial_status: row.editorial_status || 'pending',
     review_notes: row.review_notes || null,
     receipt,
+    zero_cost: receipt.zero_cost || { attested: false, billing_verified: false },
     continuity: job ? classifyReceiptContinuity(job, receipt) : null,
     media_url: row.status === 'complete' ? `/api/video-engine/open-renders/${encodeURIComponent(row.render_id)}/media` : null,
     authority_granted: false,
@@ -601,6 +611,7 @@ export async function submitOpenVideoShot(db, jobId, shotId, options = {}) {
     shot_id: shotId,
     renderer: RENDERER,
     execution_class: 'self_hosted_open_weight',
+    zero_cost: { ...status.zero_cost, policy_enforced: true, billing_verified: false },
     vendor_credit_required: false,
     paid_fallback_authoritative: false,
     model: { id: model.id, license: model.license, commercial_use_allowed: model.commercial_use_allowed === true },
@@ -621,6 +632,7 @@ export async function submitOpenVideoShot(db, jobId, shotId, options = {}) {
     renderId, job.job_id, job.workspace_id, shotId, continuity.value, RENDERER, promptId, workflow_sha256, model.id, reference.sha256,
     JSON.stringify(receipt), receipt.created_at, receipt.created_at
   );
+  recordZeroCostLedger(db, job, renderId, shotId, 'zero_self_hosted_comfyui', receipt.zero_cost);
   log(db, { workspace_id: job.workspace_id, mode: 'video_engine', event_type: 'video.open_render.submitted', payload: { job_id: job.job_id, shot_id: shotId, render_id: renderId, continuity_cookie: continuity.value, workflow_sha256, reference_sha256: reference.sha256, vendor_credit_required: false } });
   return publicRender(db.prepare('SELECT * FROM story_video_open_renders WHERE render_id=?').get(renderId), job);
 }
@@ -782,7 +794,8 @@ export function listOpenVideoRenders(db, jobId) {
   const current = createContinuityCookie(job);
   const renders = db.prepare(`SELECT * FROM story_video_open_renders WHERE job_id=? ORDER BY created_at DESC`).all(jobId).map(row => publicRender(row, job));
   const failures = db.prepare(`SELECT failure_id,shot_id,render_id,continuity_cookie,failure_class,safe_message,created_at FROM story_video_render_failures WHERE job_id=? ORDER BY created_at DESC`).all(jobId);
-  return { job_id: jobId, continuity_cookie: current, renders, failures, authority_granted: false };
+  const cost_ledger = db.prepare('SELECT entry_id,render_id,shot_id,cost_class,attestation_json,created_at FROM story_video_cost_ledger WHERE job_id=? AND workspace_id=? ORDER BY created_at DESC').all(jobId,job.workspace_id).map(({attestation_json,...row})=>({...row,attestation:JSON.parse(attestation_json)}));
+  return { job_id: jobId, continuity_cookie: current, renders, failures, cost_ledger, authority_granted: false };
 }
 
 export function getOpenVideoRender(db, renderId) {
@@ -862,6 +875,7 @@ export function assembleOpenVideoMaster(db, jobId) {
       media_probe: mediaProbe,
       shot_count: entries.length,
       vendor_credit_required: false,
+      zero_cost: { policy_enforced: true, cost_class: 'zero_local_ffmpeg_assembly', billing_verified: false, attested: entries.every(item => JSON.parse(item.row.receipt_json || '{}').zero_cost?.attested === true) },
       picture_lock: true,
       release_ready: false,
       audio: { status: 'silent_picture_lock', required_before_release: true },
@@ -876,6 +890,7 @@ export function assembleOpenVideoMaster(db, jobId) {
       renderId, job.job_id, job.workspace_id, '__master__', continuity.value, proof.value, `${RENDERER}+ffmpeg`, hashJson(entries.map(item => item.row.output_sha256)), modelConfig().id,
       masterPath, outputSha, JSON.stringify(receipt), now, now
     );
+    recordZeroCostLedger(db, job, renderId, '__master__', 'zero_local_ffmpeg_assembly', receipt.zero_cost);
     log(db, { workspace_id: job.workspace_id, mode: 'video_engine', event_type: 'video.open_master.completed', payload: { job_id: job.job_id, render_id: renderId, continuity_cookie: continuity.value, proof_cookie: proof.value, output_sha256: outputSha, shot_count: entries.length, release_ready: false } });
     return getOpenVideoRender(db, renderId);
   } catch (error) {
