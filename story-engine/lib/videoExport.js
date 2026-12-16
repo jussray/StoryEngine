@@ -26,6 +26,7 @@ const DEFAULT_DURATION_SECONDS = 30;
 const DEFAULT_FPS = 30;
 const DEFAULT_WIDTH = 640;
 const DEFAULT_HEIGHT = 360;
+const activeExports = new WeakMap();
 
 function safeJson(value, fallback = {}) {
   try { return JSON.parse(value || ''); } catch { return fallback; }
@@ -255,10 +256,12 @@ function deterministicFramePpm(blueprint, scene, width = DEFAULT_WIDTH, height =
     for (let x = 0; x < width; x += 1) {
       const depth = y / Math.max(1, height - 1);
       const shimmer = ((x + (scene.scene_index * 29)) % 97) / 97;
+      const tint = [[0.65,0.7,1.1],[1.2,0.95,0.8],[1.2,1.2,1.25],[1.15,0.8,0.7]][scene.scene_index % 4];
       const rgb = [0, 1, 2].map(channel => Math.max(0, Math.min(255,
-        Math.round((bg[channel] * (1 - depth * 0.35)) + (panel[channel] * depth * 0.35) + (accent[channel] * shimmer * 0.05))
+        Math.round(((bg[channel] * (1 - depth * 0.35)) + (panel[channel] * depth * 0.35) + (accent[channel] * shimmer * 0.05))*tint[channel])
       )));
-      setPixel(pixels, width, height, x, y, rgb);
+      const star = scene.scene_index % 4 === 0 && depth < 0.55 && ((x*17+y*31+seed[(x+y)%32]*13)%8191)<3;
+      setPixel(pixels, width, height, x, y, star ? [220,225,245] : rgb);
     }
   }
 
@@ -283,7 +286,9 @@ function deterministicFramePpm(blueprint, scene, width = DEFAULT_WIDTH, height =
       Math.min(255, 80 + characterHash[2] % 150)
     ];
     fillRect(pixels, width, height, x - bodyWidth, bodyTop, x + bodyWidth, bodyBottom, color);
-    fillCircle(pixels, width, height, x, bodyTop - Math.round(height * 0.05), Math.round(height * 0.045), color);
+    const headY=bodyTop-Math.round(height*0.05), radius=Math.round(height*0.045);
+    fillCircle(pixels,width,height,x,headY,radius,color);
+    fillCircle(pixels,width,height,x,headY-Math.round(radius*0.45),Math.round(radius*0.8),color.map(c=>Math.round(c*0.45)));
   }
 
   const header = Buffer.from(`P6\n${width} ${height}\n255\n`, 'ascii');
@@ -363,6 +368,19 @@ export function getStoryVideoExportFile(db, exportId) {
 }
 
 export async function renderStoryVideoExport(db, jobId, input = {}) {
+  // Serialize exports per database/job. Independent callers keep their own abort signal.
+  let active=activeExports.get(db);
+  if (!active) { active=new Map(); activeExports.set(db,active); }
+  while(active.has(jobId)) {
+    abortCheck(input.signal);
+    await active.get(jobId).catch(()=>{});
+  }
+  abortCheck(input.signal);
+  const task=renderExportInternal(db,jobId,input);
+  active.set(jobId,task);
+  try { return await task; } finally { if(active.get(jobId)===task) active.delete(jobId); }
+}
+async function renderExportInternal(db, jobId, input = {}) {
   ensureVideoExportSchema(db);
   const job = getStoryVideoJob(db, jobId);
   if (!job) throw new Error('Video job not found.');
