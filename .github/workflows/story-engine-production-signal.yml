@@ -14,7 +14,15 @@ permissions:
 
 jobs:
   emit-signal:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'deployment_status' }}
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'deployment_status' &&
+           github.event.deployment_status.state == 'success' &&
+           (github.event.deployment.environment == 'production' ||
+            github.event.deployment.environment == 'StoryEngine / production') &&
+           (github.event.deployment.ref == 'main' ||
+            (github.event.deployment.sha != '' &&
+             github.event.deployment.ref == github.event.deployment.sha))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

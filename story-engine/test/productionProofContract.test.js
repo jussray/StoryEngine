@@ -273,12 +273,10 @@ test('L99 CI watches both sides of the trusted production handoff', () => {
 });
 
 
-test('Railway deployment receipts are always emitted before success qualification', () => {
-  assert.ok(signalWorkflow.includes("github.event_name == 'workflow_dispatch' || github.event_name == 'deployment_status'"));
+test('Signal receipts retain their producer-side qualification metadata', () => {
   assert.ok(signalWorkflow.includes("const deploymentState = eventName === 'deployment_status'"));
   assert.ok(signalWorkflow.includes("const qualifies = eventName === 'workflow_dispatch' || deploymentState === 'success'"));
   assert.ok(signalWorkflow.includes('qualifies,'));
-  assert.doesNotMatch(signalWorkflow, /github\.event\.deployment\.environment == 'production'/);
 });
 
 test('non-success Railway deployment receipts no-op only after untrusted receipt validation', () => {
@@ -327,4 +325,24 @@ test('production verdict job names VERIFIED vs NOT VERIFIED so a skipped proof c
   const verifyIndex = proofWorkflow.indexOf('  verify-production:');
   const verdictIndex = proofWorkflow.indexOf('  production-verdict:');
   assert.ok(verdictIndex > verifyIndex);
+});
+
+test('signal admission skips native preview runners and preserves verified Railway production shape', () => {
+  const guard = jobPrefix(signalWorkflow, 'emit-signal')
+    .match(/if: >-\s+\$\{\{([\s\S]*?)\}\}/)?.[1];
+  assert.ok(guard, 'runner admission must use the job-level condition');
+  const admitted = new Function('github', 'return Boolean(' + guard + ');');
+  const sha = '944516224094f4af9f8c5ec8eba8d1b6a022c262';
+  const event = (environment, state, ref = sha, deployed = sha) => ({
+    event_name: 'deployment_status',
+    event: { deployment: { environment, ref, sha: deployed }, deployment_status: { state } }
+  });
+  assert.equal(admitted({event_name: 'workflow_dispatch'}), true);
+  assert.equal(admitted(event('StoryEngine / production', 'success')), true);
+  assert.equal(admitted(event('production', 'success', 'main')), true);
+  assert.equal(admitted(event('StoryEngine / StoryEngine-pr-217', 'success')), false);
+  assert.equal(admitted(event('StoryEngine / StoryEngine-pr-217', 'in_progress')), false);
+  assert.equal(admitted(event('StoryEngine / production', 'in_progress')), false);
+  assert.equal(admitted(event('production', 'success', 'feature/head')), false);
+  assert.equal(admitted(event('production', 'success', '', '')), false);
 });
