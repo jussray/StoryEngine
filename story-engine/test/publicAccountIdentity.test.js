@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { authenticatePublicAccountPassword, preparePublicAccountEmailRequest, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
 
 const ref = 'iuxworqsqnyilbxrfctv';
@@ -127,27 +128,42 @@ const syntheticPassword = () => randomBytes(18).toString('hex');
 
 test('temporary provider session is closed even when creator verification fails', async () => {
   for (const invalidUser of [{email_confirmed_at:null}, {factors:[{status:'verified'}]}]) {
+    const fixturePassword = randomUUID(); // Generated solely for the mocked provider.
+    let submittedPassword;
     const calls = [];
     const fetchImpl = async (url, opts) => {
       calls.push(url);
-      if (url.endsWith('grant_type=password')) return Response.json({access_token:'synthetic'});
+      if (url.endsWith('grant_type=password')) {
+        submittedPassword = JSON.parse(opts.body).password;
+        return Response.json({access_token:'synthetic'});
+      }
       if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07', ...invalidUser});
       assert.equal(opts.headers.Authorization,'Bearer synthetic');
       return new Response(null,{status:204});
     };
-    assert.equal(await authenticatePublicAccountPassword('a@b.test',syntheticPassword(),{env,fetchImpl}),null);
+    assert.equal(await authenticatePublicAccountPassword('a@b.test',fixturePassword,{env,fetchImpl}),null);
+    assert.equal(submittedPassword, fixturePassword);
     assert.equal(calls.at(-1),env.SUPABASE_URL + '/auth/v1/logout?scope=local');
   }
 });
 
 test('failed temporary session cleanup never grants a local creator identity', async () => {
   for (const throws of [false,true]) {
-    const fetchImpl = async (url) => {
-      if (url.endsWith('grant_type=password')) return Response.json({access_token:'synthetic'});
+    const fixturePassword = randomUUID(); // Generated solely for the mocked provider.
+    let submittedPassword;
+    const calls = [];
+    const fetchImpl = async (url, opts) => {
+      calls.push(url);
+      if (url.endsWith('grant_type=password')) {
+        submittedPassword = JSON.parse(opts.body).password;
+        return Response.json({access_token:'synthetic'});
+      }
       if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07',factors:[]});
       if (throws) throw Error('transport unavailable');
       return new Response(null,{status:503});
     };
-    assert.equal(await authenticatePublicAccountPassword('a@b.test',syntheticPassword(),{env,fetchImpl}),null);
+    assert.equal(await authenticatePublicAccountPassword('a@b.test',fixturePassword,{env,fetchImpl}),null);
+    assert.equal(submittedPassword, fixturePassword);
+    assert.deepEqual(calls, [env.SUPABASE_URL + '/auth/v1/token?grant_type=password', env.SUPABASE_URL + '/auth/v1/user', env.SUPABASE_URL + '/auth/v1/logout?scope=local']);
   }
 });
