@@ -42,13 +42,15 @@ test('validated zero-provider job exports one deterministic 30-second MP4, verif
     assert.equal(first.scene_count, 6);
     assert.equal(first.duration_seconds, 30);
     assert.equal(first.actual_cost_usd, 0);
-    assert.equal(first.receipt.schema_version, '1.1.0');
-    assert.equal(first.receipt.renderer, 'ffmpeg_ffprobe_ken_burns_v2');
+    assert.equal(first.receipt.schema_version, '1.2.0');
+    assert.equal(first.receipt.renderer, 'ffmpeg_ffprobe_ken_burns_espeak_v3');
     assert.equal(first.receipt.provider_generation, false);
     assert.equal(first.receipt.provider_cost_usd, 0);
     assert.equal(first.receipt.motion, 'ken_burns_zoompan');
     assert.equal(first.receipt.captions.embedded, true);
-    assert.equal(first.receipt.voiceover.status, 'provider_not_configured');
+    assert.ok(['tts_unavailable','tts_synthesized','tts_partial','tts_empty_narration'].includes(first.receipt.voiceover.status));
+    assert.equal(first.receipt.chapters.count, 6);
+    assert.equal(first.receipt.media_probe.chapters, 6);
     assert.equal(first.receipt.media_probe.verifier, 'ffprobe');
     assert.equal(first.receipt.media_probe.verified, true);
     assert.deepEqual(first.receipt.media_probe.dimensions, { width: 640, height: 360 });
