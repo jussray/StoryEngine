@@ -74,6 +74,22 @@ function safeMessage(error, fallback = 'Open video render failed.') {
   return `${code ? `${code}: ` : ''}${fallback}`.slice(0, MAX_ERROR_LENGTH);
 }
 
+const forbiddenEnv = ['REPLICATE_API_TOKEN','RUNWAY_API_KEY','LUMA_API_KEY','OPENAI_API_KEY','FAL_KEY','FAL_API_KEY','COMFY_CLOUD_API_KEY','STABILITY_API_KEY','PIKA_API_KEY','VEO_API_KEY','KLING_API_KEY','GOOGLE_APPLICATION_CREDENTIALS','LEEVIZE_PAID_FALLBACK_KEY'];
+const paidHosts = /(?:^|\.)(?:comfy\.org|replicate\.com|runwayml\.com|luma\.ai|fal\.ai|openai\.com|stability\.ai|pika\.art|kling\.ai|aiplatform\.googleapis\.com|anthropic\.com)$/i;
+function zeroCostAttestation() {
+  return { forbidden_env: forbiddenEnv.filter(k => Boolean(text(process.env[k]))), provider: text(process.env.LEEVIZE_COMFYUI_PROVIDER,'self_hosted').toLowerCase(), explicit_self_hosted: process.env.LEEVIZE_COMFYUI_SELF_HOSTED === '1' };
+}
+function costError(code,message) { return Object.assign(new Error(message),{code}); }
+function assertZeroCostEnvironment() {
+  const a = zeroCostAttestation();
+  if (a.forbidden_env.length) throw costError('ZERO_COST_ENV_VIOLATION','Paid credentials are configured in the render process.');
+  if (a.provider !== 'self_hosted') throw costError('ZERO_COST_PROVIDER_VIOLATION','Only self-hosted compute is allowed.');
+}
+function assertZeroCostOptions(options) {
+  for (const key of ['paid_fallback','use_paid_fallback','allow_paid','cloud_provider','budget_usd','max_cost_usd']) {
+    if (![undefined,null,false,0,''].includes(options[key])) throw costError('ZERO_COST_OPTION_REJECTED','Forbidden render option: '+key);
+  }
+}
 function rendererBaseUrl() {
   if (!text(process.env.LEEVIZE_RENDER_WORKER_ID)) return null;
   const raw = text(process.env.LEEVIZE_COMFYUI_URL || process.env.COMFYUI_URL);
@@ -81,6 +97,11 @@ function rendererBaseUrl() {
   let url;
   try { url = new URL(raw); } catch { return null; }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  const host = url.hostname.toLowerCase().replace(/\.$/,'');
+  if (paidHosts.test(host)) throw costError('ZERO_COST_PAID_ENDPOINT','Paid renderer endpoints are forbidden.');
+  if (host === '169.254.169.254' || host.startsWith('169.254.') || host.startsWith('[fe80:') || host === 'metadata.google.internal') throw costError('ZERO_COST_ENDPOINT_REJECTED','Link-local and metadata endpoints are forbidden.');
+  const local = host === 'localhost' || host === '[::1]' || /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)\d/.test(host) && /^\d+\.\d+\.\d+\.\d+$/.test(host);
+  if (!local && (!zeroCostAttestation().explicit_self_hosted || url.protocol !== 'https:')) throw costError('ZERO_COST_ATTESTATION_REQUIRED','Public compute requires explicit self-hosting and HTTPS.');
   return url.toString().replace(/\/$/, '');
 }
 
@@ -250,6 +271,7 @@ async function boundedResponseBytes(response, maxBytes) {
 }
 
 async function comfyFetch(path, init = {}, timeoutMs = 10_000) {
+  assertZeroCostEnvironment();
   const base = rendererBaseUrl();
   if (!base) {
     const error = new Error('No founder-controlled ComfyUI runtime is configured.');
@@ -307,7 +329,10 @@ function modelChoices(objectInfo, nodeType, inputName) {
 export async function probeOpenVideoRenderer() {
   const model = modelConfig();
   const blockers = [];
-  const base = rendererBaseUrl();
+  const attestation = zeroCostAttestation();
+  try { assertZeroCostEnvironment(); } catch (error) { blockers.push({id:'COST-01',code:error.code,reason:error.message}); }
+  let base = null;
+  try { base = rendererBaseUrl(); } catch (error) { blockers.push({id:'COST-02',code:error.code,reason:error.message}); }
   let workflowSha = null;
   try { workflowSha = readWorkflow().workflow_sha256; }
   catch (error) { blockers.push({ id: 'WF-01', code: error.code, reason: error.message }); }
@@ -317,7 +342,7 @@ export async function probeOpenVideoRenderer() {
 
   let objectInfo = null;
   let stats = null;
-  if (base) {
+  if (base && !blockers.some(b => b.id.startsWith('COST-'))) {
     try {
       [objectInfo, stats] = await Promise.all([comfyJson('/object_info'), comfyJson('/system_stats')]);
     } catch (error) {
@@ -342,6 +367,7 @@ export async function probeOpenVideoRenderer() {
     compute_reachable: Boolean(stats),
     vendor_credit_required: false,
     paid_fallback_authoritative: false,
+    zero_cost: { ...attestation, attested: !blockers.some(b => b.id.startsWith('COST-')) && Boolean(base), billing_verified: false },
     workflow_sha256: workflowSha,
     model: { id: model.id, license: model.license || null, commercial_use_allowed: model.commercial_use_allowed === true },
     runtime: stats ? { devices: Array.isArray(stats.devices) ? stats.devices.map(device => ({ name: text(device?.name, 'GPU'), type: text(device?.type, 'unknown'), vram_total: Number(device?.vram_total || 0) })) : [] } : null,
@@ -518,6 +544,7 @@ function assertRendererReady(status) {
 
 export async function submitOpenVideoShot(db, jobId, shotId, options = {}) {
   ensureOpenVideoRendererSchema(db);
+  assertZeroCostOptions(options);
   const job = getStoryVideoJob(db, jobId);
   assertJobReady(job);
   const shot = (job.blueprint?.shots || []).find(item => item.shot_id === shotId);
@@ -732,6 +759,7 @@ export async function renderOpenVideoShot(db, jobId, shotId, options = {}) {
 }
 
 export async function renderOpenVideoShotSet(db, jobId, options = {}) {
+  assertZeroCostOptions(options);
   const job = getStoryVideoJob(db, jobId);
   assertJobReady(job);
   const requested = Array.isArray(options.shot_ids) && options.shot_ids.length ? new Set(options.shot_ids.map(String)) : null;
