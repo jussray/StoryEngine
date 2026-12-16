@@ -191,6 +191,23 @@ function connectStream(){
   source.addEventListener('error',()=>{$('liveState').textContent='Reconnecting…';$('liveState').className='pill gold';});
 }
 
+async function loadJussPayStatus(){
+  const button=$('jussPayRefresh'), target=$('jussPayReceipt');
+  button.disabled=true;
+  target.textContent='Checking catalog…';
+  try {
+    const data=await api('/api/control-room/jusspay/status');
+    const labels={not_listed:'StoryEngine not listed in observed catalog',unavailable:'Catalog offer unavailable',requires_provider_validation:'Provider validation required',unknown:'Catalog status unknown'};
+    const valid=data?.provider==='jusspay' && data?.product==='storyengine' && data?.checkout_enabled===false &&
+      data?.payment_verified===false && data?.entitlement_verified===false && data?.evidence_scope==='catalog_only';
+    const label=valid && data.catalog_status==='unknown' && data.reason==='catalog_access_denied' ? 'Catalog access denied' : (valid && Object.hasOwn(labels,data.catalog_status)?labels[data.catalog_status]:'Catalog status unknown');
+    target.textContent=label+
+      '. Checkout disabled; payment and access not verified.';
+  } catch {
+    target.textContent='Catalog status unknown. Checkout disabled; payment and access not verified.';
+  } finally { button.disabled=false; }
+}
+$('jussPayRefresh').addEventListener('click',loadJussPayStatus);
 $('refresh').addEventListener('click',load);
 $('artifactRefresh').addEventListener('click',loadArtifactCatalog);
 $('artifactWorkspace').addEventListener('change',loadArtifactCatalog);

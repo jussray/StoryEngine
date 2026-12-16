@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import '../lib/sqliteTransaction.js';
 import { json } from '../lib/miniRouter.js';
+import { observeJussPayCatalog } from '../lib/jussPayStatus.js';
 import { getMissionControlSnapshot } from '../lib/missionControl.js';
 import { storyEngineBrainSnapshot, bladerHealthSnapshot } from '../lib/storyEngineOrchestrator.js';
 import { getRunSummary, listRunSummaries } from '../lib/runSummary.js';
@@ -338,6 +339,15 @@ function registerOperatorRoutes(router, db, basePath) {
 }
 
 export default function controlRoomRoutes(router, db) {
+  // Explicit operator request only; never poll the protected provider or pass identity.
+  router.get('/api/control-room/jusspay/status', (req, res) => {
+    return requireGlobalAdministrator(req, res, async () => {
+      const result = await observeJussPayCatalog();
+      res.setHeader('Cache-Control', 'private, no-store');
+      json(res, 200, { ...result, observed_at: Date.now() });
+    });
+  });
+
   // Product-build federation is a single bounded Control Room actuator. The
   // outer /api middleware authenticates first; this route then requires the
   // exact FCR scoped service principal instead of treating admin role alone as

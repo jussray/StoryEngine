@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { establishBrowserSession } from './session.js';
+import { establishBrowserSession, CREATOR_BOOTSTRAP_KEY } from './session.js';
 
 test('Writing Room never renders missing or unavailable continuity evidence as green', async ({ page }) => {
   await establishBrowserSession(page);
@@ -133,4 +133,38 @@ test('Control Room artifact catalog uses a workspace-scoped summary and shows co
   await expect(section.locator('#artifactCatalog')).toContainText('unknown');
   await expect(section.locator('#artifactCatalog')).toContainText('Content hash: ' + 'a'.repeat(64));
   await expect(section.getByRole('link', { name: 'Open artifact preview' })).toHaveAttribute('href','/api/artifacts/test-artifact/html');
+});
+
+
+test('JussPay catalog observation is operator-only and does not enable checkout', async ({ page, request }) => {
+  const path='/api/control-room/jusspay/status';
+  expect((await request.get(path,{failOnStatusCode:false})).status()).toBe(401);
+  await establishBrowserSession(page, CREATOR_BOOTSTRAP_KEY);
+  expect((await page.request.get(path,{failOnStatusCode:false})).status()).toBe(403);
+  await page.request.post('/api/auth/logout');
+  await establishBrowserSession(page);
+  let calls=0;
+  let observation={provider:'jusspay',product:'storyengine',catalog_status:'not_listed',checkout_enabled:false,payment_verified:false,entitlement_verified:false,evidence_scope:'catalog_only'};
+  await page.route('**/api/control-room/jusspay/status', route => {
+    calls++;
+    return route.fulfill({status:200,json:observation});
+  });
+  await page.goto('/control_room.html');
+  const section=page.getByTestId('jusspay-status');
+  await expect(section.locator('#jussPayReceipt')).toHaveText('Not checked.');
+  expect(calls).toBe(0);
+  await section.getByRole('button',{name:'Check catalog status'}).click();
+  await expect(section.locator('#jussPayReceipt')).toContainText('StoryEngine not listed');
+  await expect(section.locator('#jussPayReceipt')).toContainText('Checkout disabled');
+  expect(calls).toBe(1);
+  observation={...observation,catalog_status:'unknown',reason:'catalog_access_denied'};
+  await section.getByRole('button',{name:'Check catalog status'}).click();
+  await expect(section.locator('#jussPayReceipt')).toHaveText('Catalog access denied. Checkout disabled; payment and access not verified.');
+  observation={...observation,reason:'unexpected provider message'};
+  await section.getByRole('button',{name:'Check catalog status'}).click();
+  await expect(section.locator('#jussPayReceipt')).toHaveText('Catalog status unknown. Checkout disabled; payment and access not verified.');
+  observation={...observation,reason:'catalog_access_denied',checkout_enabled:true};
+  await section.getByRole('button',{name:'Check catalog status'}).click();
+  await expect(section.locator('#jussPayReceipt')).toHaveText('Catalog status unknown. Checkout disabled; payment and access not verified.');
+  expect(calls).toBe(4);
 });
