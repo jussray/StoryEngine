@@ -1,0 +1,34 @@
+name: StoryEngine Production Convergence Witness
+
+# Never-fail-twice guard: Railway watched-files skip can strand
+# docs/CI/test-only merges so production lags main silently.
+# This scheduled witness fails loudly on divergence. It deploys nothing.
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  witness:
+    name: Production identity vs main head
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: production
+      deployment: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Compare production runtime identity to main
+        env:
+          STORYENGINE_PRODUCTION_ORIGIN: ${{ vars.STORYENGINE_PRODUCTION_ORIGIN || secrets.STORYENGINE_PRODUCTION_ORIGIN }}
+          EXPECTED_MAIN_SHA: ${{ github.sha }}
+        run: node story-engine/deployment/convergenceWitness.js

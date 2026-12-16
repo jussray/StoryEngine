@@ -207,20 +207,44 @@ export async function metadataMode() {
   console.log(JSON.stringify(receipt));
 }
 
+export function detectorState(compareStatus, sameRepository = true) {
+  if (!sameRepository) return 'BLOCKED_FORK';
+  return classifyCompareStatus(compareStatus);
+}
+
 export async function rolloverMode() {
+  // Detector-only (founder ruling 2026-12-16, clear the gates): the linear-
+  // history ruleset rejects update-branch merge commits, so rollover writes
+  // can never succeed and only manufactured a standing red on every main
+  // push. Rollover now observes and receipts stale/blocked PRs without
+  // writing branches or bodies and without failing the run. The exact-head
+  // audit gate remains strict: a stale PR still cannot merge as current.
   const repo = env('GITHUB_REPOSITORY'), rootBaseRef = env('ROOT_BASE_REF', 'main');
   if (!repo) throw new Error('GITHUB_REPOSITORY_REQUIRED');
   const order = collectRolloverOrder(await listOpenPulls(repo), rootBaseRef), results = [];
-  for (const number of order) results.push(await updateOnePull(repo, number, rootBaseRef));
-  const blocked = results.filter((r) => r.state.startsWith('BLOCKED'));
+  for (const number of order) {
+    const pr = await getPull(repo, number);
+    const sameRepository = sameRepositoryPull(pr, repo);
+    const observed = sameRepository ? await resolveLiveBaseComparison(repo, pr) : null;
+    results.push({
+      number,
+      state: detectorState(observed?.status, sameRepository),
+      headRef: pr.head.ref,
+      headSha: pr.head.sha,
+      baseRef: pr.base.ref,
+      baseSha: observed?.baseSha ?? null,
+      compareStatus: observed?.status ?? null,
+    });
+  }
+  const stale = results.filter((r) => r.state !== 'CURRENT');
   const receipt = {
-    schema: SCHEMA, mode: 'rollover', repository: repo, rootBaseRef,
-    rootBaseSha: await branchSha(repo, rootBaseRef), order, results, blockedCount: blocked.length,
+    schema: SCHEMA, mode: 'rollover', detectorOnly: true, repository: repo, rootBaseRef,
+    rootBaseSha: await branchSha(repo, rootBaseRef), order, results,
+    staleCount: stale.length,
     predecessorProofExpiresOnHeadMove: true, authorizesMerge: false, authorizesDeploy: false,
   };
   writeReceipt(receipt);
   console.log(JSON.stringify(receipt));
-  if (blocked.length) throw new Error(`ROLLOVER_BLOCKED: ${blocked.map((r) => `#${r.number}:${r.state}`).join(',')}`);
 }
 
 async function main() {
