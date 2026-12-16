@@ -80,8 +80,8 @@ test('eleven verified clips compose into a >60 second video and movie timeline w
     assert.equal(video.receipt.reencoded, false);
     assert.equal(video.receipt.ordered_timeline, true);
     assert.equal(video.receipt.provider_cost_usd, 0);
-    assert.equal(video.receipt.sources.every(source => source.integrity_format === 'legacy_buffer_json_sha256'), true);
-    assert.equal(video.receipt.sources.every(source => source.content_hash !== source.source_receipt_hash), true);
+    assert.equal(video.receipt.sources.every(source => source.integrity_format === 'raw_sha256'), true);
+    assert.equal(video.receipt.sources.every(source => source.content_hash === source.source_receipt_hash), true);
     assert.ok(video.receipt.media_probe.streams.some(stream => stream.codec_type === 'video'));
     assert.ok(video.receipt.media_probe.streams.some(stream => stream.codec_type === 'audio'));
     assert.ok(video.receipt.media_probe.streams.some(stream => stream.codec_type === 'subtitle'));
