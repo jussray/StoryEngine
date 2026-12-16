@@ -145,3 +145,22 @@ test('renderer fails closed when worker identity is missing even if a compute UR
     restoreEnv(previous);
   }
 });
+
+test('zero-cost probe refuses paid credentials and paid endpoints before network access', async () => {
+  const names = ['REPLICATE_API_TOKEN','LEEVIZE_COMFYUI_URL','LEEVIZE_RENDER_WORKER_ID','LEEVIZE_COMFYUI_SELF_HOSTED'];
+  const previous = captureEnv(names);
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error('unexpected network call'); };
+  try {
+    process.env.LEEVIZE_RENDER_WORKER_ID = 'test-worker';
+    process.env.LEEVIZE_COMFYUI_SELF_HOSTED = '1';
+    process.env.LEEVIZE_COMFYUI_URL = 'https://api.comfy.org';
+    process.env.REPLICATE_API_TOKEN = 'synthetic-test-value';
+    const status = await probeOpenVideoRenderer();
+    assert.equal(status.ready, false);
+    assert.ok(status.blockers.some(b => b.code === 'ZERO_COST_ENV_VIOLATION'));
+    assert.ok(status.blockers.some(b => b.code === 'ZERO_COST_PAID_ENDPOINT'));
+    assert.equal(calls, 0);
+  } finally { globalThis.fetch = originalFetch; restoreEnv(previous); }
+});

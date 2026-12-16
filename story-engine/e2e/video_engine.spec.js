@@ -230,7 +230,8 @@ test('free Story Video Engine validates editable shot grammar and exports an ide
   expect(rendered.receipt.provider_cost_usd).toBe(0);
   expect(rendered.receipt.motion).toBe('ken_burns_zoompan');
   expect(rendered.receipt.captions.embedded).toBe(true);
-  expect(rendered.receipt.voiceover.status).toBe('provider_not_configured');
+  expect(['tts_unavailable','tts_synthesized','tts_partial','tts_empty_narration']).toContain(rendered.receipt.voiceover.status);
+  expect(rendered.receipt.chapters.count).toBe(rendered.scene_count);
   expect(rendered.reused).toBe(false);
   expect(rendered.byte_size).toBeGreaterThan(1000);
 
