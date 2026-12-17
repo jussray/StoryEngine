@@ -87,9 +87,13 @@ export default function imageEngineRoutes(router, db) {
         'Content-Length': String(stat.size),
         'Content-Disposition': `inline; filename="${file.filename}"`,
         'Cache-Control': 'private, no-store',
+        'X-Content-Hash': file.job.content_hash || '',
         'X-Content-Type-Options': 'nosniff'
       });
-      createReadStream(file.path).pipe(res);
+      const stream = createReadStream(file.path);
+      stream.on('error', () => { if (!res.headersSent) json(res, 500, { error: 'Generated image could not be read.' }); else res.end(); });
+      req.on('close', () => stream.destroy());
+      stream.pipe(res);
     } catch { json(res, 500, { error: 'Generated image could not be read.' }); }
   });
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,6 +14,7 @@ import {
   imageEngineOverview,
   listResumableImageJobs,
   pollImageGenerationJob,
+  trustedProviderApiBase,
   submitImageGenerationJob
 } from '../lib/imageEngine.js';
 import { createMemoryEntity, updateMemoryEntity } from '../lib/memoryEngine.js';
@@ -455,4 +456,109 @@ test('stored image path outside the output directory is never served (traversal 
     db.prepare(`UPDATE story_image_jobs SET status='succeeded', storage_path='/etc/passwd' WHERE job_id=?`).run(job.job_id);
     assert.equal(getImageGenerationFile(db, job.job_id), null);
   } finally { db.close(); }
+});
+
+
+test('an untrusted provider API base never receives the bearer token', async () => {
+  const db = fixtureDb();
+  const prior = process.env.REPLICATE_API_BASE;
+  process.env.REPLICATE_API_BASE = 'https://evil.example.com';
+  try {
+    assert.equal(trustedProviderApiBase(), null);
+    assert.equal(trustedProviderApiBase('https://api.replicate.com/'), 'https://api.replicate.com');
+    assert.equal(trustedProviderApiBase('http://api.replicate.com'), null);
+    await withToken(async () => {
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'A lantern door in a storm.' });
+      const fake = fakeReplicate();
+      const submitted = await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
+      assert.equal(submitted.status, 'provider_unconfigured');
+      assert.equal(fake.calls.creates, 0);
+    });
+  } finally {
+    if (prior === undefined) delete process.env.REPLICATE_API_BASE; else process.env.REPLICATE_API_BASE = prior;
+    db.close();
+  }
+});
+
+test('oversized prompts are refused before any job row exists', () => {
+  const db = fixtureDb();
+  try {
+    assert.throws(
+      () => createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'x'.repeat(4001) }),
+      /too long/
+    );
+  } finally { db.close(); }
+});
+
+test('concurrent polls preserve the winning artifact bytes and receipt', async () => {
+  const db = fixtureDb();
+  try {
+    await withToken(async () => {
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Concurrent cover scene.' });
+      const fake = fakeReplicate();
+      await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
+      let releaseDownload;
+      let signalDownload;
+      const waiting = new Promise(resolve => { signalDownload = resolve; });
+      const released = new Promise(resolve => { releaseDownload = resolve; });
+      const lateFetch = async (url, options) => {
+        if (!String(url).endsWith('/output.png')) return fake.fetchImpl(url, options);
+        signalDownload();
+        await released;
+        const bytes = Uint8Array.from([...PNG_BYTES, 1]).buffer;
+        return { ok: true, arrayBuffer: async () => bytes };
+      };
+      const latePoll = pollImageGenerationJob(db, job.job_id, { fetchImpl: lateFetch });
+      await waiting;
+      let winner;
+      try { winner = await pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl }); }
+      finally { releaseDownload(); }
+      assert.equal((await latePoll).artifact_id, winner.artifact_id);
+      assert.equal(createHash('sha256').update(readFileSync(winner.storage_path)).digest('hex'), winner.content_hash);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM story_artifacts WHERE kind='generated_image'").get().n, 1);
+      assert.equal(readdirSync(storageDir).filter(name => name.startsWith(job.job_id + '.')).length, 1);
+    });
+  } finally { db.close(); }
+});
+
+test('a delayed copy failure cannot downgrade completed evidence', async () => {
+  const db = fixtureDb();
+  try {
+    await withToken(async () => {
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Completed cover scene.' });
+      const fake = fakeReplicate();
+      await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
+      let signalDownload;
+      let releaseDownload;
+      const waiting = new Promise(resolve => { signalDownload = resolve; });
+      const released = new Promise(resolve => { releaseDownload = resolve; });
+      const latePoll = pollImageGenerationJob(db, job.job_id, { fetchImpl: async (url, options) => {
+        if (!String(url).endsWith('/output.png')) return fake.fetchImpl(url, options);
+        signalDownload();
+        await released;
+        return { ok: false, status: 500 };
+      } });
+      await waiting;
+      let winner;
+      try { winner = await pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl }); }
+      finally { releaseDownload(); }
+      assert.equal((await latePoll).status, 'succeeded');
+      assert.equal(getImageGenerationJob(db, job.job_id).artifact_id, winner.artifact_id);
+    });
+  } finally { db.close(); }
+});
+
+test('image routes preserve job and billing evidence by not exposing deletion or prune', async () => {
+  const { default: routes } = await import('../routes/imageEngine.js');
+  const registered = [];
+  const router = Object.fromEntries(['get', 'post', 'delete'].map(method =>
+    [method, (path) => { registered.push([method, path]); }]));
+  const db = fixtureDb();
+  try {
+    routes(router, db);
+    assert.ok(registered.some(([method, path]) => method === 'get' && path === '/api/image-engine/jobs/:job_id'));
+    assert.equal(registered.some(([method, path]) => method === 'delete' || path.endsWith('/prune')), false);
+  } finally {
+    db.close();
+  }
 });
