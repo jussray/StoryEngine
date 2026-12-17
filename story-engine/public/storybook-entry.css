@@ -182,3 +182,45 @@
 @media (prefers-reduced-motion:reduce){
   .se-logo,.feature-rail li{animation:none !important}
 }
+
+/* Use the supplied compositions, not a reconstruction or flattened controls. */
+#guestPortal .guest-art { background-image: none; }
+#guestPortal .sticky-note { display: none; }
+#guestPortal .storybook-stage {
+  width: min(1536px, 100%);
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0 auto;
+}
+.storybook-reference { display: block; width: 100%; height: auto; }
+#guestPortal .portal-brand .se-logo,
+#guestPortal .portal-brand h1,
+#guestPortal .portal-brand .portal-tagline {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#guestPortal .portal-brand { margin-top: 12px; }
+#guestLogin.login-stage { padding: 0 14px 28px; justify-content: flex-start; }
+.login-reference-stage {
+  position: relative;
+  z-index: 1;
+  width: min(1024px, 100%, 85svh);
+  aspect-ratio: 1024 / 790;
+  overflow: hidden;
+  margin: 0 auto;
+}
+.login-reference-stage img { display: block; width: 100%; height: auto; }
+#guestLogin .login-shade { pointer-events: none; }
+#guestLogin .login-brand { position: static; transform: none; z-index: 2; }
+#guestLogin .login-glass {
+  z-index: 2;
+  border-color: #fd9ae4;
+  box-shadow: 0 0 30px rgba(255,94,209,.34), 0 20px 58px rgba(8,2,25,.75);
+}
