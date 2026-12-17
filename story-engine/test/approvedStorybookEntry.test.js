@@ -50,8 +50,7 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   assert.match(html,/id="emailLoginForm"/);
   assert.match(html,/<!-- PUBLIC_ACCOUNT_SIGNUP -->/);
   assert.match(html,/window\.L99Auth\.signInWithEmail/);
-  assert.equal((html.match(/<figure class="storybook-panel(?: |")/g)||[]).length,5);
-  assert.equal(html.split(comicDataUri).length - 1, 2);
+  assert.equal(html.split(comicDataUri).length - 1, 1);
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);
   assert.match(html,/class="se-logo"/);
   assert.match(html,/Turn ideas into visual stories\./);
@@ -59,20 +58,16 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   assert.match(css,/\.feature-rails/);
 });
 
-test('each story genre has its own source art and Real Life centers the realistic girl', () => {
-  const html = readFileSync(new URL('../public/front_door.html', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url), 'utf8');
-  const expected = [
-    ['Anime', 'panel-headphones.jpg'],
-    ['Horror', 'panel-moonlit-castle.jpg'],
-    ['Real Life', 'hero-art.jpg'],
-    ['Cartoon', 'panel-lanterns-cat.jpg'],
-    ['Comic', comicDataUri]
-  ];
-  const frames = [...html.matchAll(/<figure class="storybook-panel(?: [^"]*)?">\s*<img src="([^"]+)"[^>]*>\s*<figcaption>([^<]+)<\/figcaption>\s*<\/figure>/g)]
-    .map(match => [match[2], match[1] === comicDataUri ? comicDataUri : match[1].split('/').at(-1)]);
-  assert.deepEqual(frames, expected);
-  assert.match(css, /#guestPortal \.storybook-panel:nth-child\(3\) img\s*\{[^}]*object-position:\s*38% center/);
+test('reference artwork is separate from the live forms', () => {
+  const html = readFileSync(new URL('../public/front_door.html', import.meta.url),'utf8');
+  const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url),'utf8');
+  assert.ok(html.indexOf('storybook-reference.jpg') < html.indexOf('id="enterBtn"'));
+  assert.ok(html.indexOf('creator-desk-reference.jpg') > html.indexOf('id="guestLogin"'));
+  assert.ok(html.indexOf('creator-desk-reference.jpg') < html.indexOf('id="emailLoginForm"'));
+  assert.ok(css.includes('aspect-ratio: 1024 / 790'));
+  for (const filename of ['storybook-reference.jpg', 'creator-desk-reference.jpg']) {
+    assert.equal(existsSync(new URL('../public/assets/front-door/' + filename, import.meta.url)), true);
+  }
 });
 
 test('authenticated Comic Polaroid uses unmistakable inked comic artwork', () => {
@@ -91,7 +86,7 @@ test('approved comic artwork is embedded as a static image, never served as a st
   assert.equal(existsSync(new URL('../public/assets/story/panel-comic-original.svg', import.meta.url)), false);
   assert.doesNotMatch(comicSource, /<(?:script|foreignObject|iframe|image|a|style)\b|\s(?:on[a-z]+|(?:xlink:)?href)\s*=/i);
   for (const match of comicSource.matchAll(/url\(([^)]+)\)/g)) assert.match(match[1], /^#[A-Za-z0-9_-]+$/);
-  assert.equal(html.split(comicDataUri).length - 1, 2);
+  assert.equal(html.split(comicDataUri).length - 1, 1);
   assert.equal(decodeURIComponent(comicDataUri.slice('data:image/svg+xml,'.length)), comicSource);
 });
 
