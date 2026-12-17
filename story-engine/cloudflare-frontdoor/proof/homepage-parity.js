@@ -35,6 +35,15 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
     if (/^<link rel="stylesheet" href="\/brand\.css"\s*\/>/.test(suffix)) {
       html = head.slice(0, tagged[0].index) + suffix + html.slice(headEnd);
     }
+  } else if (tagged.length === 0) {
+    // The edge can emit the same pinned bridge without AI Search metadata.
+    const bridgeAt = head.indexOf(WEB_MCP_BRIDGE);
+    if (bridgeAt >= 0 && html.indexOf(WEB_MCP_BRIDGE, bridgeAt + WEB_MCP_BRIDGE.length) < 0) {
+      const suffix = head.slice(bridgeAt + WEB_MCP_BRIDGE.length);
+      if (/^<link rel="stylesheet" href="\/brand\.css"\s*\/>/.test(suffix)) {
+        html = head.slice(0, bridgeAt) + suffix + html.slice(headEnd);
+      }
+    }
   }
 
   const bodyEnd = html.lastIndexOf('</body>');

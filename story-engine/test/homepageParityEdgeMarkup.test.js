@@ -28,3 +28,26 @@ test('repeated metadata and unexpected page changes remain visible', () => {
   const changedBody = edge(bridge).replace('Stories remain intact','Stories tampered');
   assert.notEqual(normalizeKnownHomepageEdgeMarkup(changedBody), origin);
 });
+
+const bridgeOnly = insertion => origin.replace(marker, insertion + marker);
+
+test('native production WebMCP-only insertion normalizes at the pinned stylesheet', () => {
+  assert.equal(normalizeKnownHomepageEdgeMarkup(bridgeOnly(bridge)), origin);
+});
+test('bridge-only markup with altered packs or an off-origin script stays visible', () => {
+  for (const unexpected of [
+    bridge.replace('c2pa,mcp-server-client', 'unknown'),
+    bridge.replace('https://storyengine.jussco.company', 'https://other.example'),
+  ]) {
+    assert.equal(normalizeKnownHomepageEdgeMarkup(bridgeOnly(unexpected)), bridgeOnly(unexpected));
+  }
+});
+test('duplicate or misplaced bridge-only markup stays visible', () => {
+  for (const unexpected of [
+    bridgeOnly(bridge + bridge),
+    origin.replace('</head>', bridge + '</head>'),
+    bridgeOnly(bridge).replace('</body>', bridge + '</body>'),
+  ]) {
+    assert.equal(normalizeKnownHomepageEdgeMarkup(unexpected), unexpected);
+  }
+});
