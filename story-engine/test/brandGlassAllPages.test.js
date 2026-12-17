@@ -24,7 +24,7 @@ test('brand-glass carries reference palette, glass, smooth scroll, motion guard'
   assert.match(css, /#7d6bff/);
   assert.match(css, /#4fb8ff/);
   assert.match(css, /backdrop-filter: blur\(18px\)/);
-  assert.match(css, /scroll-behavior: smooth/);
+  assert.match(css, /scrollbar-color/);
   assert.doesNotMatch(css, /opacity: 0/);
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /animation: none !important/);

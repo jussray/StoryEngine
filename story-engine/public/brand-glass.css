@@ -17,7 +17,7 @@
   --se-gradient: linear-gradient(94deg, #ff6fd8 0%, #c05cff 46%, #7d6bff 72%, #4fb8ff 100%);
   --se-ease: cubic-bezier(.2, .7, .2, 1);
 }
-html { scroll-behavior: smooth; scrollbar-color: var(--se-violet) var(--se-night); }
+html { scrollbar-color: var(--se-violet) var(--se-night); }
 body {
   background:
     radial-gradient(1100px 620px at 12% -10%, rgba(255, 111, 216, .20), transparent 60%),
@@ -53,7 +53,6 @@ dialog, .modal, .sheet {
 }
 .card:hover, .panel:hover, .workspace-card:hover, .story-card:hover,
 .chapter-card:hover, .scene-card:hover, .template-card:hover {
-  transform: translateY(-3px);
   border-color: rgba(255, 111, 216, .55);
   box-shadow: 0 24px 56px rgba(4, 2, 18, .55), 0 0 0 1px rgba(192, 92, 255, .25),
     0 0 34px rgba(192, 92, 255, .22);
@@ -66,8 +65,7 @@ button, .btn, .button, [role="button"] {
   transition: transform .3s var(--se-ease), box-shadow .3s var(--se-ease),
     filter .3s var(--se-ease);
 }
-button:hover, .btn:hover, .button:hover { transform: translateY(-1px); filter: brightness(1.08); }
-button:active, .btn:active, .button:active { transform: translateY(0) scale(.985); }
+button:hover, .btn:hover, .button:hover { filter: brightness(1.08); }
 button.primary, .btn-primary, .primary-button, button[type="submit"] {
   background: var(--se-gradient); color: #14082e; border: 0; font-weight: 750;
   box-shadow: 0 10px 30px rgba(192, 92, 255, .38);

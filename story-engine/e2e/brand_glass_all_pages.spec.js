@@ -19,9 +19,6 @@ for (const name of PAGES) {
       [...document.querySelectorAll('link[rel="stylesheet"]')]
         .some((link) => link.getAttribute('href') === '/brand-glass.css'));
     expect(linked).toBe(true);
-    const scroll = await page.evaluate(() =>
-      getComputedStyle(document.documentElement).scrollBehavior);
-    expect(scroll).toBe('smooth');
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 2);
     expect(overflow).toBe(false);
