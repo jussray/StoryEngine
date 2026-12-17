@@ -4,10 +4,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   copyFileSync,
+  createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   renameSync,
   rmSync,
   writeFileSync
@@ -26,6 +27,7 @@ const DEFAULT_DURATION_SECONDS = 30;
 const DEFAULT_FPS = 30;
 const DEFAULT_WIDTH = 640;
 const DEFAULT_HEIGHT = 360;
+const EXPORT_ID_PATTERN = /^video_export_[a-f0-9-]{36}$/i;
 const activeExports = new WeakMap();
 
 function safeJson(value, fallback = {}) {
@@ -360,11 +362,53 @@ export function getStoryVideoExport(db, exportId) {
   return hydrate(db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(exportId));
 }
 
+// An export can only refer to its own generated file in the configured storage root.
+function completedExportPath(row) {
+  if (row?.status !== 'complete' || !EXPORT_ID_PATTERN.test(row.export_id ?? '') || !row.output_path) return null;
+  const path = join(outputDirectory(), `${row.export_id}.mp4`);
+  if (resolve(row.output_path) !== path) return null;
+  try {
+    const info = lstatSync(path);
+    return info.isFile() && info.size > 0 && info.size === Number(row.byte_size) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fingerprintExportFile(path, signal) {
+  const content = createHash('sha256');
+  let byteSize = 0;
+  for await (const chunk of createReadStream(path, { signal })) {
+    content.update(chunk);
+    byteSize += chunk.length;
+  }
+  return { contentHash: content.digest('hex'), byteSize };
+}
+
 export function getStoryVideoExportFile(db, exportId) {
   ensureVideoExportSchema(db);
   const row = db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(exportId);
-  if (!row || row.status !== 'complete' || !row.output_path || !existsSync(row.output_path)) return null;
-  return { path: row.output_path, filename: basename(row.output_path), export: hydrate(row) };
+  const path = completedExportPath(row);
+  return path ? { path, filename: basename(path), export: hydrate(row) } : null;
+}
+
+async function waitForActiveExport(task, signal) {
+  if (!signal) return task.catch(() => {});
+  abortCheck(signal);
+  let onAbort;
+  try {
+    await Promise.race([
+      task.catch(() => {}),
+      new Promise((resolve, reject) => {
+        onAbort = () => {
+          try { abortCheck(signal); } catch (error) { reject(error); }
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      })
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
 }
 
 export async function renderStoryVideoExport(db, jobId, input = {}) {
@@ -373,7 +417,7 @@ export async function renderStoryVideoExport(db, jobId, input = {}) {
   if (!active) { active=new Map(); activeExports.set(db,active); }
   while(active.has(jobId)) {
     abortCheck(input.signal);
-    await active.get(jobId).catch(()=>{});
+    await waitForActiveExport(active.get(jobId), input.signal);
   }
   abortCheck(input.signal);
   const task=renderExportInternal(db,jobId,input);
@@ -406,13 +450,14 @@ async function renderExportInternal(db, jobId, input = {}) {
   const tts=detectNarration();
   const fingerprint = exportFingerprint(job, options, tts);
   const existing = db.prepare('SELECT * FROM story_video_exports WHERE job_id=? AND fingerprint=?').get(jobId, fingerprint);
-  if (existing?.status === 'complete' && existing.output_path && existsSync(existing.output_path)) {
+  if (completedExportPath(existing)) {
     return hydrate(existing, true);
   }
 
   assertOpenSourceMediaToolingAvailable();
   const scenes = normalizedScenes(job.blueprint, options.scene_count, options.duration_seconds);
   const exportId = existing?.export_id || `video_export_${randomUUID()}`;
+  if (!EXPORT_ID_PATTERN.test(exportId)) throw new Error('Stored video export identity is invalid.');
   const now = Date.now();
   if (existing) {
     db.prepare(`UPDATE story_video_exports SET status='rendering',output_path=NULL,content_hash=NULL,byte_size=0,receipt_json='{}',updated_at=? WHERE export_id=?`).run(now, exportId);
@@ -464,7 +509,8 @@ async function renderExportInternal(db, jobId, input = {}) {
     const mediaProbe = probeRenderedMedia(tempOutput, options);
     abortCheck(signal);
     try { renameSync(tempOutput, finalPath); } catch (error) { if (error.code !== 'EXDEV') throw error; copyFileSync(tempOutput, finalPath); }
-    const bytes = readFileSync(finalPath);
+    const { contentHash, byteSize } = await fingerprintExportFile(finalPath, signal);
+    abortCheck(signal);
     const receipt = {
       schema_version: EXPORT_SCHEMA_VERSION,
       export_id: exportId,
@@ -488,8 +534,8 @@ async function renderExportInternal(db, jobId, input = {}) {
       provider_generation: false,
       provider_cost_usd: 0,
       retry_policy: 'idempotent_by_source_revision_blueprint_and_render_profile',
-      content_hash: hash(bytes),
-      byte_size: bytes.length,
+      content_hash: contentHash,
+      byte_size: byteSize,
       generated_at: Date.now()
     };
     db.prepare(`UPDATE story_video_exports SET status='complete',output_path=?,content_hash=?,byte_size=?,actual_cost_usd=0,receipt_json=?,updated_at=? WHERE export_id=?`)

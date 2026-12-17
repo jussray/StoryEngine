@@ -359,7 +359,13 @@ export default function videoEngineRoutes(router, db) {
   });
 
   router.post('/api/video-engine/jobs/:job_id/render', async (req, res) => {
+    const controller = new AbortController();
+    const abortOnDisconnect = () => {
+      if (!res.writableFinished) controller.abort();
+    };
+    res.once('close', abortOnDisconnect);
     try {
+      if (res.destroyed) return;
       const job = getStoryVideoJob(db, req.params.job_id);
       if (!job) return json(res, 404, { error: 'Video job not found.' });
       if (!requireWorkspaceAccess(req, res, job.workspace_id)) return;
@@ -370,11 +376,17 @@ export default function videoEngineRoutes(router, db) {
         });
       }
       ensureStoryVideoContinuityGate(db, req.params.job_id);
-      const rendered = await renderStoryVideoExport(db, req.params.job_id, req.body || {});
-      json(res, rendered.reused ? 200 : 201, rendered);
+      const rendered = await renderStoryVideoExport(db, req.params.job_id, {
+        ...(req.body || {}),
+        signal: controller.signal
+      });
+      if (!res.destroyed) json(res, rendered.reused ? 200 : 201, rendered);
     } catch (error) {
+      if (controller.signal.aborted || res.destroyed) return;
       const status = error.code === 'FFMPEG_UNAVAILABLE' ? 503 : /not found/i.test(error.message) ? 404 : /must pass Playwright validation/i.test(error.message) || error.code === 'SHOT_CONTINUITY_CONTRACT_BLOCKED' ? 409 : 400;
       json(res, status, { error: error.message, code: error.code || null, failures: publicFailures(error) });
+    } finally {
+      res.off('close', abortOnDisconnect);
     }
   });
 

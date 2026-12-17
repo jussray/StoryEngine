@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,7 +38,18 @@ test('validated zero-provider job exports one deterministic 30-second MP4, verif
     });
     db.prepare(`UPDATE story_video_jobs SET status='validated' WHERE job_id=?`).run(job.job_id);
 
-    const first = await renderStoryVideoExport(db, job.job_id);
+    const pending = renderStoryVideoExport(db, job.job_id);
+    const controller = new AbortController();
+    const queued = renderStoryVideoExport(db, job.job_id, { signal: controller.signal });
+    const cancelled = assert.rejects(queued, { code: 'EXPORT_ABORTED' });
+    controller.abort();
+    const settledFirst = await Promise.race([
+      pending.then(() => 'active'),
+      cancelled.then(() => 'queued')
+    ]);
+    const first = await pending;
+    await cancelled;
+    assert.equal(settledFirst, 'queued', 'cancelled waiter does not wait for or cancel the active export');
     assert.equal(first.status, 'complete');
     assert.equal(first.scene_count, 6);
     assert.equal(first.duration_seconds, 30);
@@ -65,6 +77,8 @@ test('validated zero-provider job exports one deterministic 30-second MP4, verif
     assert.ok(file);
     const bytes = readFileSync(file.path);
     assert.ok(bytes.subarray(4, 12).toString('ascii').includes('ftyp'));
+    assert.equal(first.content_hash, createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(first.byte_size, bytes.length);
 
     const second = await renderStoryVideoExport(db, job.job_id);
     assert.equal(second.export_id, first.export_id);
@@ -76,6 +90,14 @@ test('validated zero-provider job exports one deterministic 30-second MP4, verif
     const eventPayload = JSON.parse(exportEvents[0].payload);
     assert.equal(eventPayload.provider_cost_usd, 0);
     assert.equal(eventPayload.media_verified, true);
+
+    truncateSync(file.path, bytes.length - 1);
+    assert.equal(getStoryVideoExportFile(db, first.export_id), null, 'a partial file cannot be downloaded with a mismatched receipt');
+    const repaired = await renderStoryVideoExport(db, job.job_id);
+    assert.equal(repaired.export_id, first.export_id);
+    assert.equal(repaired.reused, false);
+    assert.equal(repaired.receipt.media_probe.verified, true);
+    assert.ok(getStoryVideoExportFile(db, repaired.export_id));
   } finally {
     if (previousOutput === undefined) delete process.env.L99_VIDEO_OUTPUT_DIR;
     else process.env.L99_VIDEO_OUTPUT_DIR = previousOutput;
