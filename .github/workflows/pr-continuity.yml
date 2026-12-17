@@ -12,15 +12,24 @@ on:
       - ready_for_review
       - converted_to_draft
       - edited
-  pull_request_target:
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
-      - converted_to_draft
-      - edited
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Continuity operation on current main
+        type: choice
+        options:
+          - rollover
+          - metadata
+        default: rollover
+      metadata_pr:
+        description: Open same-repository main PR number (metadata only)
+        type: string
+      expected_head_sha:
+        description: Exact PR head SHA (metadata only)
+        type: string
+      expected_main_sha:
+        description: Exact reviewed main SHA (metadata only)
+        type: string
 
 permissions: {}
 
@@ -150,7 +159,12 @@ jobs:
 
   metadata-receipt:
     name: PR Continuity Metadata Receipt
-    if: github.event_name == 'pull_request_target'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.operation == 'metadata' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
@@ -175,13 +189,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ inputs.metadata_pr }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_ROOT_BASE_SHA: ${{ inputs.expected_main_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
           ROOT_BASE_REF: main
         run: node scripts/pr-continuity.mjs metadata
 
+      - name: Retain owner-requested metadata receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pr-continuity-metadata-${{ inputs.expected_head_sha }}
+          path: artifacts/pr-continuity.json
+          if-no-files-found: error
+          retention-days: 14
+
   rollover:
     name: Roll Current Main Through Open PR Graph
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'rollover'))
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:

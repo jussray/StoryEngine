@@ -194,14 +194,42 @@ export async function auditMode() {
   console.log(JSON.stringify(receipt));
 }
 
+const metadataSha = /^[a-f0-9]{40}$/;
+export function assertMetadataRefreshTarget({ repository, pull, prNumber, liveMain, expectedHead, expectedMain }) {
+  if (!repository || !Number.isSafeInteger(prNumber) || prNumber < 1 ||
+      !metadataSha.test(expectedHead || '') || !metadataSha.test(expectedMain || '')) {
+    throw new Error('METADATA_INPUT_REQUIRED');
+  }
+  if (pull?.number !== prNumber || pull.state !== 'open' || pull.base?.ref !== 'main') {
+    throw new Error('METADATA_TARGET_NOT_OPEN_MAIN_PR');
+  }
+  if (!sameRepositoryPull(pull, repository)) throw new Error('BLOCKED_FORK');
+  if (liveMain !== expectedMain) throw new Error('METADATA_MAIN_MOVED');
+  assertExpectedHead(expectedHead, pull.head.sha);
+}
+
 export async function metadataMode() {
-  const repo = env('GITHUB_REPOSITORY'), prNumber = Number(env('PR_NUMBER')), rootBaseRef = env('ROOT_BASE_REF', 'main');
-  if (!repo || !prNumber) throw new Error('METADATA_INPUT_REQUIRED');
+  const repo = env('GITHUB_REPOSITORY'), rawNumber = env('PR_NUMBER'), prNumber = Number(rawNumber);
+  const expectedHead = env('EXPECTED_HEAD_SHA'), expectedMain = env('EXPECTED_ROOT_BASE_SHA');
+  const rootBaseRef = 'main';
+  if (!repo || !/^[1-9][0-9]*$/.test(rawNumber) || !Number.isSafeInteger(prNumber) ||
+      !metadataSha.test(expectedHead) || !metadataSha.test(expectedMain) ||
+      env('DISPATCH_SHA') !== expectedMain) throw new Error('METADATA_INPUT_REQUIRED');
   const pr = await getPull(repo, prNumber), rootBaseSha = await branchSha(repo, rootBaseRef);
-  const observed = sameRepositoryPull(pr, repo) ? await resolveLiveBaseComparison(repo, pr) : null;
-  const state = observed ? classifyCompareStatus(observed.status) : 'BLOCKED_FORK';
-  const metadata = await patchBody(repo, pr, blockFor(repo, pr, rootBaseRef, rootBaseSha, observed?.baseSha ?? null, state, state === 'CURRENT' ? 'EXACT_HEAD_PROOF_SEPARATE' : 'REVERIFY_OR_ROLLOVER_REQUIRED'));
-  const receipt = { schema: SCHEMA, mode: 'metadata', repository: repo, prNumber, state, metadata, authorizesMerge: false, authorizesDeploy: false };
+  const check = (pull, liveMain) => assertMetadataRefreshTarget({
+    pull, repository: repo, prNumber, liveMain, expectedHead, expectedMain,
+  });
+  check(pr, rootBaseSha);
+  const observed = await resolveLiveBaseComparison(repo, pr);
+  if (observed.baseSha !== rootBaseSha) throw new Error('METADATA_MAIN_MOVED');
+  const state = classifyCompareStatus(observed.status);
+  // Refresh the body and authority inputs again immediately before requesting the patch.
+  // GitHub PR-body updates do not provide an atomic head/base compare-and-swap.
+  const latest = await getPull(repo, prNumber);
+  check(latest, await branchSha(repo, rootBaseRef));
+  const metadata = await patchBody(repo, latest, blockFor(repo, latest, rootBaseRef, rootBaseSha, observed.baseSha, state, state === 'CURRENT' ? 'EXACT_HEAD_PROOF_SEPARATE' : 'REVERIFY_OR_ROLLOVER_REQUIRED'));
+  const receipt = { schema: SCHEMA, mode: 'metadata', repository: repo, prNumber,
+    rootBaseSha, headSha: expectedHead, state, metadata, authorizesMerge: false, authorizesDeploy: false };
   writeReceipt(receipt);
   if (metadata.blocked) throw new Error(`METADATA_BLOCKED: ${metadata.reason}`);
   console.log(JSON.stringify(receipt));

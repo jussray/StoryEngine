@@ -93,3 +93,20 @@ test("detector-only rollover classifies without writing or failing", () => {
   assert.equal(detectorState("diverged"), "STALE_BASE");
   assert.equal(detectorState("ahead", false), "BLOCKED_FORK");
 });
+
+test('owner-dispatch metadata target binds exact same-repo open main PR and exact live SHAs', async () => {
+  const { assertMetadataRefreshTarget } = await import('../scripts/pr-continuity.mjs');
+  const main = 'a'.repeat(40), head = 'b'.repeat(40);
+  const pull = pr(7, 'main', 'fix/example');
+  pull.head.sha = head;
+  const check = (candidate, liveMain = main, expectedHead = head, expectedMain = main, expectedNumber = 7) =>
+    assertMetadataRefreshTarget({ repository: repo, pull: candidate, prNumber: expectedNumber, liveMain, expectedHead, expectedMain });
+  assert.doesNotThrow(() => check(pull));
+  assert.throws(() => check({ ...pull, state: 'closed' }), /METADATA_TARGET_NOT_OPEN_MAIN_PR/);
+  assert.throws(() => check({ ...pull, base: { ...pull.base, ref: 'other' } }), /METADATA_TARGET_NOT_OPEN_MAIN_PR/);
+  assert.throws(() => check({ ...pull, head: { ...pull.head, repo: { full_name: 'other/fork' } } }), /BLOCKED_FORK/);
+  assert.throws(() => check(pull, 'c'.repeat(40)), /METADATA_MAIN_MOVED/);
+  assert.throws(() => check(pull, main, 'c'.repeat(40)), /HEAD_MOVED/);
+  assert.throws(() => check(pull, main, 'b923d11'), /METADATA_INPUT_REQUIRED/);
+  assert.throws(() => check(pull, main, head, main, 8), /METADATA_TARGET_NOT_OPEN_MAIN_PR/);
+});
