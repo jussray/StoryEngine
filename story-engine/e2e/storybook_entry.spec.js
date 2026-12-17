@@ -18,7 +18,7 @@ test('storybook entrance displays five visibly distinct genres and approved slog
 });
 
 for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
-  test('storybook portal and auth remain usable at '+viewport.width+'px', async ({page}) => {
+  test('storybook welcome screen stays usable without a key at '+viewport.width+'px', async ({page}) => {
     await page.setViewportSize(viewport);
     await page.goto('/front_door.html');
     await expect(page.locator('#enterBtn')).toBeVisible();
@@ -33,8 +33,13 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     ]);
     expect(frame.height / frame.width).toBeCloseTo(790 / 1024, 2);
     expect(card.y).toBeGreaterThanOrEqual(frame.y + frame.height - 2);
-    await expect(page.locator('#loginAccessKey')).toBeVisible();
-    await expect(page.locator('#loginBtn')).toBeVisible();
+    await expect(page.getByLabel('Account access key')).toHaveCount(0);
+    await expect(page.locator('#loginForm')).toHaveCount(0);
+    const unavailable = page.getByRole('status').filter({hasText:'Account sign-in is temporarily unavailable.'});
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable).toBeInViewport();
+    await expect(unavailable).toBeFocused();
+    await expect(page.getByRole('button', {name:/Back to the storybook/})).toBeInViewport();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 2
     );

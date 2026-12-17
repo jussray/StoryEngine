@@ -46,10 +46,10 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   const html = readFileSync(new URL('../public/front_door.html', import.meta.url),'utf8');
   const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url),'utf8');
   assert.match(html,/Ready to tell a story\?/);
-  assert.match(html,/id="loginAccessKey"/);
+  assert.doesNotMatch(html,/loginAccessKey|Account access key|signInWithAccessKey/);
   assert.match(html,/id="emailLoginForm"/);
   assert.match(html,/<!-- PUBLIC_ACCOUNT_SIGNUP -->/);
-  assert.match(html,/window\.L99Auth\.signInWithAccessKey/);
+  assert.match(html,/window\.L99Auth\.signInWithEmail/);
   assert.equal(html.split(comicDataUri).length - 1, 1);
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);
   assert.match(html,/class="se-logo"/);
@@ -63,7 +63,7 @@ test('reference artwork is separate from the live forms', () => {
   const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url),'utf8');
   assert.ok(html.indexOf('storybook-reference.jpg') < html.indexOf('id="enterBtn"'));
   assert.ok(html.indexOf('creator-desk-reference.jpg') > html.indexOf('id="guestLogin"'));
-  assert.ok(html.indexOf('creator-desk-reference.jpg') < html.indexOf('id="loginForm"'));
+  assert.ok(html.indexOf('creator-desk-reference.jpg') < html.indexOf('id="emailLoginForm"'));
   assert.ok(css.includes('aspect-ratio: 1024 / 790'));
   for (const filename of ['storybook-reference.jpg', 'creator-desk-reference.jpg']) {
     assert.equal(existsSync(new URL('../public/assets/front-door/' + filename, import.meta.url)), true);
