@@ -1,21 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
   createImageGenerationJob,
-  deleteImageGenerationJob,
   getImageGenerationFile,
   getImageGenerationJob,
   getWorkspaceCover,
   imageEngineOverview,
   listResumableImageJobs,
   pollImageGenerationJob,
-  pruneOldImageJobs,
   trustedProviderApiBase,
   submitImageGenerationJob
 } from '../lib/imageEngine.js';
@@ -492,45 +490,75 @@ test('oversized prompts are refused before any job row exists', () => {
   } finally { db.close(); }
 });
 
-test('concurrent polls of one prediction record exactly one artifact', async () => {
+test('concurrent polls preserve the winning artifact bytes and receipt', async () => {
   const db = fixtureDb();
   try {
     await withToken(async () => {
       const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Concurrent cover scene.' });
       const fake = fakeReplicate();
       await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
-      const [a, b] = await Promise.all([
-        pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl }),
-        pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl })
-      ]);
-      assert.equal(a.status, 'succeeded');
-      assert.equal(b.status, 'succeeded');
-      const artifacts = db.prepare(`SELECT COUNT(*) AS n FROM story_artifacts WHERE kind='generated_image'`).get();
-      assert.equal(Number(artifacts.n), 1);
+      let releaseDownload;
+      let signalDownload;
+      const waiting = new Promise(resolve => { signalDownload = resolve; });
+      const released = new Promise(resolve => { releaseDownload = resolve; });
+      const lateFetch = async (url, options) => {
+        if (!String(url).endsWith('/output.png')) return fake.fetchImpl(url, options);
+        signalDownload();
+        await released;
+        const bytes = Uint8Array.from([...PNG_BYTES, 1]).buffer;
+        return { ok: true, arrayBuffer: async () => bytes };
+      };
+      const latePoll = pollImageGenerationJob(db, job.job_id, { fetchImpl: lateFetch });
+      await waiting;
+      let winner;
+      try { winner = await pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl }); }
+      finally { releaseDownload(); }
+      assert.equal((await latePoll).artifact_id, winner.artifact_id);
+      assert.equal(createHash('sha256').update(readFileSync(winner.storage_path)).digest('hex'), winner.content_hash);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM story_artifacts WHERE kind='generated_image'").get().n, 1);
+      assert.equal(readdirSync(storageDir).filter(name => name.startsWith(job.job_id + '.')).length, 1);
     });
   } finally { db.close(); }
 });
 
-test('terminal jobs delete with their bytes; prune is workspace-scoped retention', async () => {
+test('a delayed copy failure cannot downgrade completed evidence', async () => {
   const db = fixtureDb();
   try {
     await withToken(async () => {
-      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Delete me scene.' });
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Completed cover scene.' });
       const fake = fakeReplicate();
       await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
-      const done = await pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
-      assert.equal(done.status, 'succeeded');
-      assert.ok(existsSync(done.storage_path));
-      const deleted = deleteImageGenerationJob(db, job.job_id);
-      assert.equal(deleted.deleted, true);
-      assert.equal(existsSync(done.storage_path), false);
-      assert.equal(getImageGenerationJob(db, job.job_id), null);
-
-      const old = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Prune me scene.' });
-      db.prepare(`UPDATE story_image_jobs SET status='failed', created_at=? WHERE job_id=?`).run(Date.now() - 40 * 24 * 60 * 60 * 1000, old.job_id);
-      const pruned = pruneOldImageJobs(db, { workspace_id: 'workspace_image_test', maxAgeMs: 30 * 24 * 60 * 60 * 1000 });
-      assert.equal(pruned.removed, 1);
-      assert.equal(getImageGenerationJob(db, old.job_id), null);
+      let signalDownload;
+      let releaseDownload;
+      const waiting = new Promise(resolve => { signalDownload = resolve; });
+      const released = new Promise(resolve => { releaseDownload = resolve; });
+      const latePoll = pollImageGenerationJob(db, job.job_id, { fetchImpl: async (url, options) => {
+        if (!String(url).endsWith('/output.png')) return fake.fetchImpl(url, options);
+        signalDownload();
+        await released;
+        return { ok: false, status: 500 };
+      } });
+      await waiting;
+      let winner;
+      try { winner = await pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl }); }
+      finally { releaseDownload(); }
+      assert.equal((await latePoll).status, 'succeeded');
+      assert.equal(getImageGenerationJob(db, job.job_id).artifact_id, winner.artifact_id);
     });
   } finally { db.close(); }
+});
+
+test('image routes preserve job and billing evidence by not exposing deletion or prune', async () => {
+  const { default: routes } = await import('../routes/imageEngine.js');
+  const registered = [];
+  const router = Object.fromEntries(['get', 'post', 'delete'].map(method =>
+    [method, (path) => { registered.push([method, path]); }]));
+  const db = fixtureDb();
+  try {
+    routes(router, db);
+    assert.ok(registered.some(([method, path]) => method === 'get' && path === '/api/image-engine/jobs/:job_id'));
+    assert.equal(registered.some(([method, path]) => method === 'delete' || path.endsWith('/prune')), false);
+  } finally {
+    db.close();
+  }
 });

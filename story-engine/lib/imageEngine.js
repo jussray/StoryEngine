@@ -418,12 +418,11 @@ async function copyProviderOutput(db, job, outputUrl, deps) {
   if (!bytes.length || !format) throw new Error('Provider output was empty or not a recognized image (png/jpeg/webp).');
   const dir = imageStorageDir();
   mkdirSync(dir, { recursive: true });
-  const filename = `${job.job_id}.${format.ext}`;
+  const filename = `${job.job_id}.${randomUUID()}.${format.ext}`;
   const path = join(dir, filename);
   const contentHash = createHash('sha256').update(bytes).digest('hex');
-  // Atomic publish: unique temp file, hash-verify the bytes actually on
-  // disk, then rename — a concurrent poll or a crash never leaves a torn
-  // file at the served path.
+  // Each poll owns a private candidate path. Only the DB winner makes
+  // its fully verified bytes reachable through the image download route.
   const tempPath = join(dir, `${job.job_id}.${randomUUID()}.tmp`);
   try {
     writeFileSync(tempPath, bytes);
@@ -460,25 +459,25 @@ export async function pollImageGenerationJob(db, jobId, deps = {}) {
     // A failed read proves nothing about the prediction: leave the job in
     // its durable in-flight state for the next poll. Never respawn.
     log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.poll_unreachable', payload: { job_id: jobId, error: error.message } });
-    return job;
+    return getImageGenerationJob(db, jobId);
   }
 
   if (prediction.status === 'failed' || prediction.status === 'canceled') {
-    db.prepare(`UPDATE story_image_jobs SET status='failed',error_json=?,updated_at=? WHERE job_id=?`)
+    const changed = db.prepare(`UPDATE story_image_jobs SET status='failed',error_json=?,updated_at=? WHERE job_id=? AND status IN ('processing','copy_failed')`)
       .run(JSON.stringify({ code: 'REPLICATE_PREDICTION_FAILED', message: String(prediction.error || prediction.status) }), Date.now(), jobId);
-    log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.failed', payload: { job_id: jobId, provider_prediction_id: job.provider_prediction_id } });
+    if (changed.changes) log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.failed', payload: { job_id: jobId, provider_prediction_id: job.provider_prediction_id } });
     return getImageGenerationJob(db, jobId);
   }
 
   if (prediction.status !== 'succeeded') {
-    db.prepare(`UPDATE story_image_jobs SET status='processing',updated_at=? WHERE job_id=?`).run(Date.now(), jobId);
+    db.prepare(`UPDATE story_image_jobs SET updated_at=? WHERE job_id=? AND status='processing'`).run(Date.now(), jobId);
     return getImageGenerationJob(db, jobId);
   }
 
   // Law 3: copy + verify onto durable owned storage BEFORE reporting success.
   const outputUrl = Array.isArray(prediction.output) ? prediction.output[0] : prediction.output;
   if (!outputUrl) {
-    db.prepare(`UPDATE story_image_jobs SET status='failed',error_json=?,updated_at=? WHERE job_id=?`)
+    db.prepare(`UPDATE story_image_jobs SET status='failed',error_json=?,updated_at=? WHERE job_id=? AND status IN ('processing','copy_failed')`)
       .run(JSON.stringify({ code: 'REPLICATE_NO_OUTPUT', message: 'Prediction succeeded without an output URL.' }), Date.now(), jobId);
     return getImageGenerationJob(db, jobId);
   }
@@ -486,9 +485,9 @@ export async function pollImageGenerationJob(db, jobId, deps = {}) {
   try {
     stored = await copyProviderOutput(db, { ...job, provider_output_url: outputUrl }, outputUrl, deps);
   } catch (error) {
-    db.prepare(`UPDATE story_image_jobs SET status='copy_failed',provider_output_url=?,error_json=?,updated_at=? WHERE job_id=?`)
+    const changed = db.prepare(`UPDATE story_image_jobs SET status='copy_failed',provider_output_url=?,error_json=?,updated_at=? WHERE job_id=? AND status IN ('processing','copy_failed')`)
       .run(outputUrl, JSON.stringify({ code: 'IMAGE_COPY_FAILED', message: error.message }), Date.now(), jobId);
-    log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.copy_failed', payload: { job_id: jobId, error: error.message } });
+    if (changed.changes) log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.copy_failed', payload: { job_id: jobId, error: error.message } });
     return getImageGenerationJob(db, jobId);
   }
 
@@ -511,17 +510,23 @@ export async function pollImageGenerationJob(db, jobId, deps = {}) {
     completed_at: now
   };
   let wonCompletion = false;
-  db.transaction(() => {
-    // Atomic completion claim: concurrent polls of the same prediction may
-    // both download, but exactly one transitions the job and records the
-    // artifact — never duplicate artifacts/receipts for one paid image.
-    const claim = db.prepare(`UPDATE story_image_jobs SET status='succeeded',artifact_id=?,storage_path=?,content_hash=?,provider_output_url=?,actual_cost_usd=NULL,receipt_json=?,error_json='{}',updated_at=? WHERE job_id=? AND status IN ('processing','copy_failed')`)
-      .run(artifactId, stored.path, stored.content_hash, outputUrl, JSON.stringify(receipt), now, jobId);
-    if (!claim.changes) return;
-    wonCompletion = true;
-    db.prepare(`INSERT INTO story_artifacts (artifact_id,run_id,workspace_id,kind,title,status,content_hash,html,metadata_json,validation_json,created_at,updated_at) VALUES (?,?,?,'generated_image',?,'generated',?,'',?,'{}',?,?)`)
-      .run(artifactId, jobId, job.workspace_id, job.purpose === 'book_cover' ? 'Book cover image' : 'Story image', stored.content_hash, JSON.stringify({ image_job_id: jobId, ...receipt }), now, now);
-  })();
+  try {
+    wonCompletion = db.transaction(() => {
+      // Atomic completion claim: concurrent polls of the same prediction may
+      // both download, but exactly one transitions the job and records the
+      // artifact — never duplicate artifacts/receipts for one paid image.
+      const claim = db.prepare(`UPDATE story_image_jobs SET status='succeeded',artifact_id=?,storage_path=?,content_hash=?,provider_output_url=?,actual_cost_usd=NULL,receipt_json=?,error_json='{}',updated_at=? WHERE job_id=? AND status IN ('processing','copy_failed')`)
+        .run(artifactId, stored.path, stored.content_hash, outputUrl, JSON.stringify(receipt), now, jobId);
+      if (!claim.changes) return false;
+      db.prepare(`INSERT INTO story_artifacts (artifact_id,run_id,workspace_id,kind,title,status,content_hash,html,metadata_json,validation_json,created_at,updated_at) VALUES (?,?,?,'generated_image',?,'generated',?,'',?,'{}',?,?)`)
+        .run(artifactId, jobId, job.workspace_id, job.purpose === 'book_cover' ? 'Book cover image' : 'Story image', stored.content_hash, JSON.stringify({ image_job_id: jobId, ...receipt }), now, now);
+      return true;
+    })();
+  } finally {
+    if (!wonCompletion) {
+      try { unlinkSync(stored.path); } catch { /* candidate is never served */ }
+    }
+  }
   if (!wonCompletion) return getImageGenerationJob(db, jobId);
   log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.succeeded', payload: { job_id: jobId, artifact_id: artifactId, content_hash: stored.content_hash, byte_size: stored.byte_size, purpose: job.purpose, visual_style: job.visual_style } });
   return getImageGenerationJob(db, jobId);
@@ -537,46 +542,6 @@ export function getImageGenerationFile(db, jobId) {
   const ext = resolved.split('.').pop();
   const contentType = ext === 'jpg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
   return { job, path: resolved, filename: basename(resolved), content_type: contentType };
-}
-
-const DELETABLE_STATUSES = Object.freeze(['queued', 'provider_unconfigured', 'submit_failed', 'succeeded', 'failed']);
-
-function unlinkStoredImage(storagePath) {
-  if (!storagePath) return;
-  const resolved = resolve(storagePath);
-  const allowed = resolve(imageStorageDir());
-  if (resolved !== allowed && !resolved.startsWith(allowed + sep)) return; // traversal guard
-  try { unlinkSync(resolved); } catch { /* best effort */ }
-}
-
-// Retention: terminal jobs can be deleted with their stored bytes. In-flight
-// or uncertain (paid/possibly-paid) jobs refuse — deleting the only resume
-// handle would orphan a provider prediction.
-export function deleteImageGenerationJob(db, jobId) {
-  ensureImageEngineSchema(db);
-  const row = db.prepare('SELECT * FROM story_image_jobs WHERE job_id=?').get(jobId);
-  if (!row) return null;
-  if (!DELETABLE_STATUSES.includes(row.status)) {
-    throw Object.assign(new Error(`Image job in status '${row.status}' cannot be deleted.`), { code: 'IMAGE_JOB_IN_FLIGHT' });
-  }
-  unlinkStoredImage(row.storage_path);
-  db.prepare('DELETE FROM story_image_jobs WHERE job_id=?').run(jobId);
-  log(db, { workspace_id: row.workspace_id, mode: 'image_engine', event_type: 'image.job.deleted', payload: { job_id: jobId, status: row.status } });
-  return { job_id: jobId, workspace_id: row.workspace_id, deleted: true };
-}
-
-export function pruneOldImageJobs(db, { workspace_id, maxAgeMs = 30 * 24 * 60 * 60 * 1000 } = {}) {
-  ensureImageEngineSchema(db);
-  const workspaceId = text(workspace_id);
-  if (!workspaceId) throw new Error('workspace_id is required.');
-  const cutoff = Date.now() - Math.max(0, Number(maxAgeMs) || 0);
-  const rows = db.prepare(`SELECT job_id,storage_path FROM story_image_jobs WHERE workspace_id=? AND status IN ('succeeded','failed') AND created_at<?`)
-    .all(workspaceId, cutoff);
-  for (const row of rows) {
-    unlinkStoredImage(row.storage_path);
-    db.prepare('DELETE FROM story_image_jobs WHERE job_id=?').run(row.job_id);
-  }
-  return { workspace_id: workspaceId, removed: rows.length };
 }
 
 export function imageEngineOverview(db) {
