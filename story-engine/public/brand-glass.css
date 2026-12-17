@@ -83,21 +83,7 @@ input:focus, textarea:focus, select:focus {
   box-shadow: 0 0 0 3px rgba(255, 111, 216, .28), 0 0 24px rgba(192, 92, 255, .25);
 }
 :focus-visible { outline: 2px solid var(--se-blue); outline-offset: 2px; }
-/* Load-in rise stagger + scroll reveals (transform/opacity only). */
-@keyframes se-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-main > *, .container > *, .app-shell > * { animation: se-rise .65s var(--se-ease) both; }
-main > *:nth-child(2), .container > *:nth-child(2) { animation-delay: .07s; }
-main > *:nth-child(3), .container > *:nth-child(3) { animation-delay: .14s; }
-main > *:nth-child(4), .container > *:nth-child(4) { animation-delay: .21s; }
-main > *:nth-child(5), .container > *:nth-child(5) { animation-delay: .28s; }
-main > *:nth-child(6), .container > *:nth-child(6) { animation-delay: .35s; }
-@supports (animation-timeline: view()) {
-  .card, .panel, .workspace-card, .story-card, .chapter-card, .scene-card {
-    animation: se-rise .7s var(--se-ease) both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 42%;
-  }
-}
+/* Motion is hover/scroll only: content never waits on animation. */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
