@@ -115,3 +115,40 @@ export function preparePublicAccountEmailRequest(flow, input, {env = process.env
   if (flow === 'signup') body.password = input.password;
   return {url:url.toString(),body,verifier};
 }
+
+// Chief login pattern (Ray-verified in production): email one-time code.
+// Request never creates an account on the login path; verify exchanges the
+// code server-side and only a confirmed, non-anonymous user gets identity.
+export async function requestPublicAccountCode(email, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
+  const target = resolvePublicAuthTarget(env);
+  const address = normalizePublicAccountLoginEmail(email);
+  if (!target || !address) return false;
+  try {
+    const response = await fetchImpl(target.origin + '/auth/v1/otp', {
+      method: 'POST',
+      headers: {apikey: target.key, 'Content-Type': 'application/json', Accept: 'application/json'},
+      body: JSON.stringify({email: address, create_user: false}),
+      redirect: 'error', signal: AbortSignal.timeout(5000)
+    });
+    return response.ok;
+  } catch { return false; }
+}
+
+export async function verifyPublicAccountCode(email, code, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
+  const target = resolvePublicAuthTarget(env);
+  const address = normalizePublicAccountLoginEmail(email);
+  if (!target || !address || typeof code !== 'string' || !/^\d{6,8}$/.test(code)) return null;
+  try {
+    const response = await fetchImpl(target.origin + '/auth/v1/verify', {
+      method: 'POST',
+      headers: {apikey: target.key, 'Content-Type': 'application/json', Accept: 'application/json'},
+      body: JSON.stringify({email: address, token: code, type: 'email'}),
+      redirect: 'error', signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) return null;
+    const issued = await response.json();
+    if (typeof issued?.access_token !== 'string' || !issued.access_token || issued.access_token.length > 8192 || /\s/.test(issued.access_token)) return null;
+    const user = await readConfirmedUser(issued.access_token, target, fetchImpl);
+    return user ? creatorIdentity(user) : null;
+  } catch { return null; }
+}

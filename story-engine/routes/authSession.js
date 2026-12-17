@@ -1,5 +1,5 @@
 import {createPublicSignupHandlers, SIGNUP_PAGE, SIGNUP_START, SIGNUP_CONFIRM, SIGNUP_UNAVAILABLE, SIGNUP_COOKIE, SIGNUP_TTL_SECONDS} from '../lib/publicAccountSignup.js';
-import { authenticatePublicAccountPassword, resolvePublicAuthTarget } from '../lib/publicAccountIdentity.js';
+import { authenticatePublicAccountPassword, requestPublicAccountCode, verifyPublicAccountCode, resolvePublicAuthTarget } from '../lib/publicAccountIdentity.js';
 import {createPublicAccountThrottle} from '../lib/publicAccountThrottle.js';
 import { json } from '../lib/miniRouter.js';
 import {
@@ -44,7 +44,7 @@ export function isLocalAccountLogin(req, pathname) {
   return publicAccountLocalPreviewEnabled() && req.method === 'POST' && pathname === LOCAL_LOGIN;
 }
 
-export default function authSessionRoutes(router, { authenticate = authenticatePublicAccountPassword, db, signupOptions = {} } = {}) {
+export default function authSessionRoutes(router, { authenticate = authenticatePublicAccountPassword, requestCode = requestPublicAccountCode, verifyCode = verifyPublicAccountCode, db, signupOptions = {} } = {}) {
   const signup = createPublicSignupHandlers({...signupOptions,db,writeBrowserToken(res, value) {
     const ttl = value ? SIGNUP_TTL_SECONDS : 0;
     res.setHeader('Set-Cookie', SIGNUP_COOKIE + '=' + value +
@@ -83,6 +83,44 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
     } catch {
       return json(res, 503, {error:'public_account_auth_unavailable'});
     }
+  });
+
+
+  // Chief pattern: email one-time code, same front-door gates as password login.
+  const codeGate = (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const localPreview = publicAccountLocalPreviewEnabled();
+    const productionLogin = publicAccountLoginEnabled();
+    if (!localPreview && !productionLogin) { json(res, 404, {error:'not_found'}); return false; }
+    const host = req.headers?.host || '';
+    const origin = req.headers?.origin || '';
+    const jsonContentType = /^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] || '');
+    const localAllowed = localPreview && isLoopbackAccountPreviewRequest(req) && origin === 'http://' + host;
+    const productionAllowed = productionLogin && !localPreview &&
+      isPublicAccountFrontdoorRequest(req) && origin === PRODUCTION_ORIGIN &&
+      req.headers?.['sec-fetch-site'] === 'same-origin' && !carriesExplicitCredentialHeaders(req);
+    if (!jsonContentType || (!localAllowed && !productionAllowed)) {
+      json(res, 403, {error: localPreview ? 'local_account_preview_only' : 'public_account_origin_forbidden'}); return false;
+    }
+    if (!resolvePublicAuthTarget()) { json(res, 503, {error:'public_account_auth_not_configured'}); return false; }
+    if (!allowAttempt(req.body?.email)) { json(res, 429, {error:'too_many_attempts'}); return false; }
+    return true;
+  };
+  router.post('/api/auth/public-account/request-code', async (req, res) => {
+    if (!codeGate(req, res)) return;
+    // Always 202: never reveal whether the account exists.
+    await requestCode(req.body?.email).catch(() => false);
+    return json(res, 202, {code_sent: true});
+  });
+  router.post('/api/auth/public-account/verify-code', async (req, res) => {
+    if (!codeGate(req, res)) return;
+    try {
+      const identity = await verifyCode(req.body?.email, req.body?.code);
+      if (!identity) return json(res, 401, {error:'invalid_sign_in'});
+      const session = issueSession({...identity, type: publicAccountLocalPreviewEnabled() ? 'public_account_local_preview' : 'public_account'});
+      res.setHeader('Set-Cookie', sessionCookie(session.token, session.max_age_seconds));
+      return json(res, 201, {authenticated:true});
+    } catch { return json(res, 503, {error:'public_account_auth_unavailable'}); }
   });
 
   router.post('/api/auth/session', (req, res) => {

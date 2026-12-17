@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { authenticatePublicAccountPassword, preparePublicAccountEmailRequest, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
+import { authenticatePublicAccountPassword, preparePublicAccountEmailRequest, requestPublicAccountCode, verifyPublicAccountCode, resolvePublicAuthTarget, verifyPublicAccount } from '../lib/publicAccountIdentity.js';
 
 const ref = 'iuxworqsqnyilbxrfctv';
 const env = {
@@ -160,4 +160,23 @@ test('failed temporary session cleanup never grants a local creator identity', a
     assert.equal(submittedPassword, fixturePassword);
     assert.deepEqual(calls, [env.SUPABASE_URL + '/auth/v1/token?grant_type=password', env.SUPABASE_URL + '/auth/v1/user', env.SUPABASE_URL + '/auth/v1/logout?scope=local']);
   }
+});
+
+test('Chief pattern: code request never creates an account; verify maps confirmed user only', async () => {
+  let body;
+  assert.equal(await requestPublicAccountCode('a@b.test', {env, fetchImpl: async (url, opts) => {
+    assert.equal(url, env.SUPABASE_URL + '/auth/v1/otp'); body = JSON.parse(opts.body);
+    return Response.json({});
+  }}), true);
+  assert.deepEqual(body, {email: 'a@b.test', create_user: false});
+  const identity = await verifyPublicAccountCode('a@b.test', '123456', {env, fetchImpl: async (url, opts) => {
+    if (url.endsWith('/auth/v1/verify')) {
+      assert.deepEqual(JSON.parse(opts.body), {email: 'a@b.test', token: '123456', type: 'email'});
+      return Response.json({access_token: 'synthetic-token'});
+    }
+    return Response.json({id, is_anonymous: false, email_confirmed_at: '2026-12-07'});
+  }});
+  assert.equal(identity.role, 'creator');
+  assert.equal(await verifyPublicAccountCode('a@b.test', 'bad', {env, fetchImpl: async () => assert.fail('no call')}), null);
+  assert.equal(await requestPublicAccountCode('a@b.test', {env: {}, fetchImpl: async () => assert.fail('no call')}), false);
 });
