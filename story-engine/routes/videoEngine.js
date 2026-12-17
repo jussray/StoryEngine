@@ -19,8 +19,10 @@ import {
 } from '../lib/videoShotPlanEditor.js';
 import { ensureStoryVideoContinuityGate } from '../lib/videoContinuity.js';
 import {
+  deleteStoryVideoExport,
   getStoryVideoExport,
   getStoryVideoExportFile,
+  pruneOldExports,
   renderStoryVideoExport
 } from '../lib/videoExport.js';
 import {
@@ -432,13 +434,40 @@ export default function videoEngineRoutes(router, db) {
       if (!requireWorkspaceAccess(req, res, item.workspace_id)) return;
       const file = getStoryVideoExportFile(db, req.params.export_id);
       if (!file) return json(res, 404, { error: 'Video export file not found.' });
+      const stat = statSync(file.path);
       res.writeHead(200, {
         'Content-Type': 'video/mp4',
-        'Content-Length': String(file.export.byte_size),
+        'Content-Length': String(stat.size),
         'Content-Disposition': `attachment; filename="${file.filename}"`,
-        'Cache-Control': 'private, no-store'
+        'Cache-Control': 'private, no-store',
+        'X-Content-Hash': file.export.content_hash || '',
+        'X-Content-Type-Options': 'nosniff'
       });
-      createReadStream(file.path).pipe(res);
+      const stream = createReadStream(file.path);
+      stream.on('error', () => { if (!res.headersSent) json(res, 500, { error: 'Video export file could not be read.' }); else res.end(); });
+      req.on('close', () => stream.destroy());
+      stream.pipe(res);
+    } catch (error) { json(res, 500, { error: error.message }); }
+  });
+
+  router.post('/api/video-engine/exports/:export_id/delete', (req, res) => {
+    try {
+      const item = getStoryVideoExport(db, req.params.export_id);
+      if (!item) return json(res, 404, { error: 'Video export not found.' });
+      if (!requireWorkspaceAccess(req, res, item.workspace_id)) return;
+      deleteStoryVideoExport(db, req.params.export_id);
+      res.writeHead(204);
+      res.end();
+    } catch (error) { json(res, 500, { error: error.message }); }
+  });
+
+  router.post('/api/video-engine/exports/prune', (req, res) => {
+    const workspaceId = String(req.body?.workspace_id || '').trim();
+    if (!workspaceId) return json(res, 400, { error: 'workspace_id is required.' });
+    if (!requireWorkspaceAccess(req, res, workspaceId)) return;
+    try {
+      const days = Math.max(1, Math.min(365, Number.parseInt(req.body?.max_age_days, 10) || 30));
+      json(res, 200, { ...pruneOldExports(db, { maxAgeMs: days * 24 * 60 * 60 * 1000, workspaceId }), max_age_days: days });
     } catch (error) { json(res, 500, { error: error.message }); }
   });
 

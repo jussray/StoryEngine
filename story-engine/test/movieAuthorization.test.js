@@ -7,7 +7,8 @@ function setup() {
   const router = {
     get(path, ...handlers) { routes.set('GET ' + path, handlers); },
     post(path, ...handlers) { routes.set('POST ' + path, handlers); },
-    put(path, ...handlers) { routes.set('PUT ' + path, handlers); }
+    put(path, ...handlers) { routes.set('PUT ' + path, handlers); },
+    delete(path, ...handlers) { routes.set('DELETE ' + path, handlers); }
   };
   const db = {
     prepare() { throw new Error('Unauthorized request reached database'); },

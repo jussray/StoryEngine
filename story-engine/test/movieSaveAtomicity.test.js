@@ -11,7 +11,7 @@ function fixture() {
   db.exec("INSERT INTO chapters (workspace_id, chapter_id, title) VALUES ('save-proof', 'one', 'Opening')");
   const [beat] = generateBeats(db, 'save-proof');
   let save;
-  movieRoutes({ get() {}, post() {}, put(path, handler) {
+  movieRoutes({ get() {}, post() {}, delete() {}, put(path, handler) {
     if (path === '/api/movie/beats/:id') save = handler;
   } }, db);
   const req = { params: { id: beat.id }, body: { logline: 'Revised' },

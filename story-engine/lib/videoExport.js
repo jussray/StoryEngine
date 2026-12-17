@@ -4,16 +4,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   copyFileSync,
+  createReadStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  unlinkSync,
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
 import { getStoryVideoJob } from './videoEngine.js';
@@ -27,6 +29,10 @@ const DEFAULT_FPS = 30;
 const DEFAULT_WIDTH = 640;
 const DEFAULT_HEIGHT = 360;
 const activeExports = new WeakMap();
+let toolingAvailable = null;
+let narrationCache = { at: 0, key: '', value: null };
+const NARRATION_CACHE_MS = 60_000;
+const RENDERING_STALE_MS = 5 * 60 * 1000;
 
 function safeJson(value, fallback = {}) {
   try { return JSON.parse(value || ''); } catch { return fallback; }
@@ -53,11 +59,29 @@ function ffprobeBinary() {
   return text(process.env.L99_VIDEO_FFPROBE_BINARY, 'ffprobe');
 }
 
+function estimateEspeakSpeed(narration, durationSeconds) {
+  const words = text(narration).split(/\s+/).filter(Boolean).length;
+  if (!words || !(durationSeconds > 0)) return 155;
+  return Math.min(400, Math.max(155, Math.ceil(words * 60 / durationSeconds)));
+}
 function detectNarration() {
   if (/^(off|false|0)$/i.test(text(process.env.L99_VIDEO_NARRATION))) return null;
   const binary = text(process.env.L99_VIDEO_ESPEAK_BINARY, 'espeak-ng');
+  const now = Date.now();
+  if (narrationCache.key === binary && now - narrationCache.at < NARRATION_CACHE_MS) return narrationCache.value;
   const probe = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 3000 });
-  return probe.status === 0 ? { binary, version: text(probe.stdout || probe.stderr, binary) } : null;
+  const value = probe.status === 0 ? { binary, version: text(probe.stdout || probe.stderr, binary) } : null;
+  narrationCache = { at: now, key: binary, value };
+  return value;
+}
+async function hashFile(path) {
+  return new Promise((resolveHash, rejectHash) => {
+    const digest = createHash('sha256');
+    const stream = createReadStream(path);
+    stream.on('data', chunk => digest.update(chunk));
+    stream.on('end', () => resolveHash(digest.digest('hex')));
+    stream.on('error', rejectHash);
+  });
 }
 function abortCheck(signal) {
   if (signal?.aborted) throw Object.assign(new Error('Video export aborted.'), {code:'EXPORT_ABORTED'});
@@ -79,7 +103,7 @@ async function narrationTrack(scenes,tts,temp,signal,progress) {
     abortCheck(signal);
     const raw=join(temp,'raw-'+i+'.wav'), out=join(temp,'audio-'+i+'.wav'), script=join(temp,'text-'+i+'.txt');
     writeFileSync(script,scene.narration);
-    const speed=Math.min(400,Math.max(155,Math.ceil(scene.narration.split(/\s+/).length*60/scene.duration_seconds)));
+    const speed=estimateEspeakSpeed(scene.narration,scene.duration_seconds);
     const voice=await runMedia(tts.binary,['-v','en-us','-s',String(speed),'-w',raw,'-f',script],signal);
     let padded=null;
     if(voice.code===0 && existsSync(raw)) padded=await runMedia(ffmpegBinary(),['-y','-v','error','-i',raw,'-af','apad','-t',String(scene.duration_seconds),'-ar','44100','-ac','2',out],signal);
@@ -100,6 +124,7 @@ function outputDirectory() {
 }
 
 function assertOpenSourceMediaToolingAvailable() {
+  if (toolingAvailable === true) return;
   const ffmpegProbe = spawnSync(ffmpegBinary(), ['-version'], { encoding: 'utf8' });
   const ffprobeProbe = spawnSync(ffprobeBinary(), ['-version'], { encoding: 'utf8' });
   if (ffmpegProbe.error || ffmpegProbe.status !== 0 || ffprobeProbe.error || ffprobeProbe.status !== 0) {
@@ -107,6 +132,7 @@ function assertOpenSourceMediaToolingAvailable() {
     error.code = 'FFMPEG_UNAVAILABLE';
     throw error;
   }
+  toolingAvailable = true;
 }
 
 function probeRenderedMedia(filePath, expected) {
@@ -314,6 +340,15 @@ function captionsFor(scenes) {
   }).join('\n');
 }
 
+function buildChaptersFile(scenes) {
+  let elapsed = 0;
+  return ';FFMETADATA1\n' + scenes.map((scene, i) => {
+    const start = Math.round(elapsed * 1000);
+    elapsed += scene.duration_seconds;
+    return '[CHAPTER]\nTIMEBASE=1/1000\nSTART=' + start + '\nEND=' + Math.round(elapsed * 1000) + '\ntitle=Scene ' + (i + 1) + '\n';
+  }).join('');
+}
+
 function exportFingerprint(job, options, tts) {
   return hash({
     schema_version: EXPORT_SCHEMA_VERSION,
@@ -360,11 +395,63 @@ export function getStoryVideoExport(db, exportId) {
   return hydrate(db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(exportId));
 }
 
+function guardedOutputPath(outputPath) {
+  if (!outputPath) return null;
+  const resolved = resolve(outputPath);
+  const allowed = outputDirectory();
+  if (resolved !== allowed && !resolved.startsWith(allowed + sep)) return null;
+  return resolved;
+}
+
 export function getStoryVideoExportFile(db, exportId) {
   ensureVideoExportSchema(db);
   const row = db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(exportId);
-  if (!row || row.status !== 'complete' || !row.output_path || !existsSync(row.output_path)) return null;
-  return { path: row.output_path, filename: basename(row.output_path), export: hydrate(row) };
+  if (!row || row.status !== 'complete') return null;
+  const resolved = guardedOutputPath(row.output_path);
+  if (!resolved || !existsSync(resolved)) return null;
+  return { path: resolved, filename: basename(resolved), export: hydrate(row) };
+}
+
+export function deleteStoryVideoExport(db, exportId) {
+  ensureVideoExportSchema(db);
+  const row = db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(exportId);
+  if (!row) return null;
+  const resolved = guardedOutputPath(row.output_path);
+  if (resolved && existsSync(resolved)) { try { unlinkSync(resolved); } catch { /* best effort */ } }
+  db.prepare('DELETE FROM story_video_exports WHERE export_id=?').run(exportId);
+  return hydrate(row);
+}
+
+export function pruneOldExports(db, { maxAgeMs = 30 * 24 * 60 * 60 * 1000, workspaceId = null } = {}) {
+  ensureVideoExportSchema(db);
+  const cutoff = Date.now() - maxAgeMs;
+  const rows = workspaceId
+    ? db.prepare(`SELECT export_id, output_path FROM story_video_exports WHERE workspace_id=? AND status IN ('complete','failed') AND created_at < ?`).all(workspaceId, cutoff)
+    : db.prepare(`SELECT export_id, output_path FROM story_video_exports WHERE status IN ('complete','failed') AND created_at < ?`).all(cutoff);
+  let removed = 0;
+  for (const row of rows) {
+    const resolved = guardedOutputPath(row.output_path);
+    if (resolved && existsSync(resolved)) { try { unlinkSync(resolved); } catch { /* best effort */ } }
+    db.prepare('DELETE FROM story_video_exports WHERE export_id=?').run(row.export_id);
+    removed += 1;
+  }
+  return { removed };
+}
+
+async function waitForExistingExport(db, jobId, fingerprint, signal, progress) {
+  const deadline = Date.now() + RENDERING_STALE_MS;
+  while (Date.now() < deadline) {
+    abortCheck(signal);
+    await new Promise(resolveWait => setTimeout(resolveWait, 500));
+    const row = db.prepare('SELECT * FROM story_video_exports WHERE job_id=? AND fingerprint=?').get(jobId, fingerprint);
+    if (row?.status === 'complete' && guardedOutputPath(row.output_path) && existsSync(guardedOutputPath(row.output_path))) {
+      progress?.('complete', 1, 1);
+      return hydrate(row, true);
+    }
+    if (row?.status === 'failed') throw new Error('Parallel export attempt failed.');
+    if (!row) throw new Error('Parallel export attempt disappeared.');
+  }
+  throw new Error('Timed out waiting for parallel export to complete.');
 }
 
 export async function renderStoryVideoExport(db, jobId, input = {}) {
@@ -406,7 +493,7 @@ async function renderExportInternal(db, jobId, input = {}) {
   const tts=detectNarration();
   const fingerprint = exportFingerprint(job, options, tts);
   const existing = db.prepare('SELECT * FROM story_video_exports WHERE job_id=? AND fingerprint=?').get(jobId, fingerprint);
-  if (existing?.status === 'complete' && existing.output_path && existsSync(existing.output_path)) {
+  if (existing?.status === 'complete' && guardedOutputPath(existing.output_path) && existsSync(guardedOutputPath(existing.output_path))) {
     return hydrate(existing, true);
   }
 
@@ -414,12 +501,23 @@ async function renderExportInternal(db, jobId, input = {}) {
   const scenes = normalizedScenes(job.blueprint, options.scene_count, options.duration_seconds);
   const exportId = existing?.export_id || `video_export_${randomUUID()}`;
   const now = Date.now();
+  // Atomic cross-process claim: only one caller flips the row to rendering.
+  // A rendering row older than the stale window may be reclaimed (crashed owner).
+  let claimed = false;
   if (existing) {
-    db.prepare(`UPDATE story_video_exports SET status='rendering',output_path=NULL,content_hash=NULL,byte_size=0,receipt_json='{}',updated_at=? WHERE export_id=?`).run(now, exportId);
+    const result = db.prepare(`UPDATE story_video_exports SET status='rendering',output_path=NULL,content_hash=NULL,byte_size=0,receipt_json='{}',updated_at=? WHERE export_id=? AND (status != 'rendering' OR updated_at < ?)`)
+      .run(now, exportId, now - RENDERING_STALE_MS);
+    claimed = Number(result.changes) > 0;
   } else {
-    db.prepare(`INSERT INTO story_video_exports (export_id,job_id,workspace_id,fingerprint,status,renderer,output_path,content_hash,byte_size,duration_seconds,scene_count,actual_cost_usd,receipt_json,created_at,updated_at) VALUES (?,?,?,?,'rendering',?,NULL,NULL,0,?,?,0,'{}',?,?)`)
-      .run(exportId, jobId, job.workspace_id, fingerprint, RENDERER_VERSION, options.duration_seconds, options.scene_count, now, now);
+    try {
+      db.prepare(`INSERT INTO story_video_exports (export_id,job_id,workspace_id,fingerprint,status,renderer,output_path,content_hash,byte_size,duration_seconds,scene_count,actual_cost_usd,receipt_json,created_at,updated_at) VALUES (?,?,?,?,'rendering',?,NULL,NULL,0,?,?,0,'{}',?,?)`)
+        .run(exportId, jobId, job.workspace_id, fingerprint, RENDERER_VERSION, options.duration_seconds, options.scene_count, now, now);
+      claimed = true;
+    } catch (error) {
+      if (!/UNIQUE constraint failed/i.test(String(error?.message || ''))) throw error;
+    }
   }
+  if (!claimed) return waitForExistingExport(db, jobId, fingerprint, signal, progress);
 
   const temp = mkdtempSync(join(tmpdir(), 'l99-video-export-'));
   const finalDir = outputDirectory();
@@ -437,8 +535,7 @@ async function renderExportInternal(db, jobId, input = {}) {
     const captionsPath = join(temp, 'captions.srt');
     writeFileSync(captionsPath, captionsFor(scenes), 'utf8');
     const chaptersPath=join(temp,'chapters.ffmeta');
-    let elapsed=0;
-    writeFileSync(chaptersPath,';FFMETADATA1\n'+scenes.map((scene,i)=>{const start=Math.round(elapsed*1000);elapsed+=scene.duration_seconds;return '[CHAPTER]\nTIMEBASE=1/1000\nSTART='+start+'\nEND='+Math.round(elapsed*1000)+'\ntitle=Scene '+(i+1)+'\n';}).join(''));
+    writeFileSync(chaptersPath, buildChaptersFile(scenes));
     const narration=await narrationTrack(scenes,tts,temp,signal,progress);
     const tempOutput = join(temp, 'render.mp4');
     const framesPerScene = Math.round((options.duration_seconds / options.scene_count) * options.fps);
@@ -464,7 +561,8 @@ async function renderExportInternal(db, jobId, input = {}) {
     const mediaProbe = probeRenderedMedia(tempOutput, options);
     abortCheck(signal);
     try { renameSync(tempOutput, finalPath); } catch (error) { if (error.code !== 'EXDEV') throw error; copyFileSync(tempOutput, finalPath); }
-    const bytes = readFileSync(finalPath);
+    const contentHash = await hashFile(finalPath);
+    const byteSize = statSync(finalPath).size;
     const receipt = {
       schema_version: EXPORT_SCHEMA_VERSION,
       export_id: exportId,
@@ -488,8 +586,8 @@ async function renderExportInternal(db, jobId, input = {}) {
       provider_generation: false,
       provider_cost_usd: 0,
       retry_policy: 'idempotent_by_source_revision_blueprint_and_render_profile',
-      content_hash: hash(bytes),
-      byte_size: bytes.length,
+      content_hash: contentHash,
+      byte_size: byteSize,
       generated_at: Date.now()
     };
     db.prepare(`UPDATE story_video_exports SET status='complete',output_path=?,content_hash=?,byte_size=?,actual_cost_usd=0,receipt_json=?,updated_at=? WHERE export_id=?`)
@@ -527,3 +625,9 @@ async function renderExportInternal(db, jobId, input = {}) {
     rmSync(temp, { recursive: true, force: true });
   }
 }
+
+export const __testing = {
+  deterministicFramePpm, captionsFor, srtTimestamp, normalizedScenes,
+  buildChaptersFile, estimateEspeakSpeed, exportFingerprint, visualBibleHash,
+  parseHexColor, clampInt, hash, hashFile, safeJson, text, guardedOutputPath
+};

@@ -86,7 +86,8 @@ export default function imageEngineRoutes(router, db) {
         'Content-Type': file.content_type,
         'Content-Length': String(stat.size),
         'Content-Disposition': `inline; filename="${file.filename}"`,
-        'Cache-Control': 'private, no-store'
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff'
       });
       createReadStream(file.path).pipe(res);
     } catch { json(res, 500, { error: 'Generated image could not be read.' }); }
