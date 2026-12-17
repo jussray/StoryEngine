@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { CREATOR_BOOTSTRAP_KEY } from './session.js';
+import { CREATOR_BOOTSTRAP_KEY, establishBrowserSession } from './session.js';
 import {createPublicSignupHandlers, SIGNUP_PAGE, SIGNUP_START} from '../lib/publicAccountSignup.js';
 
-test('public portal exposes no creator tools, rejects an invalid sign-in, and returns to its entrance', async ({ page }) => {
+test('public portal exposes no creator tools, never asks guests for an access key, and returns to its entrance', async ({ page }) => {
   const dialogs = [];
   page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss(); });
 
@@ -20,16 +20,13 @@ test('public portal exposes no creator tools, rejects an invalid sign-in, and re
   await expect(page.locator('#guestLogin')).toBeVisible();
   await expect(page.locator('#creatorShell')).toBeHidden();
 
-  await page.getByLabel('Account access key').fill('invalid-storyengine-test-key');
-  const denied = page.waitForResponse(response =>
-    response.url().endsWith('/api/auth/session') &&
-    response.request().method() === 'POST'
-  );
-  await page.getByRole('button', { name: /^Sign in/ }).click();
-  expect((await denied).status()).toBe(401);
-  await expect(page.getByRole('alert')).toContainText('Sign-in failed');
+  await expect(page.getByLabel('Account access key')).toHaveCount(0);
+  await expect(page.locator('#accountUnavailable')).toBeVisible();
+  const denied = await page.request.post('/api/auth/session', {
+    headers: { 'x-api-key': 'invalid-storyengine-test-key' }, data: {}, failOnStatusCode: false
+  });
+  expect(denied.status()).toBe(401);
   await expect(page.locator('#creatorShell')).toBeHidden();
-  await expect(page.getByLabel('Account access key')).toHaveValue('');
 
   await page.getByRole('button', { name: /Back to the storybook/ }).click();
   await expect(page.locator('#guestPortal')).toBeVisible();
@@ -37,11 +34,11 @@ test('public portal exposes no creator tools, rejects an invalid sign-in, and re
   expect(dialogs).toEqual([]);
 });
 
-test('real creator sign-in mints an HttpOnly cookie, reveals creator flow and logout revokes access', async ({ page }) => {
+test('fixture creator session mints an HttpOnly cookie, reveals creator flow and logout revokes access', async ({ page }) => {
   await page.goto('/front_door.html?view=login');
   await expect(page.locator('#guestLogin')).toBeVisible();
-  await page.getByLabel('Account access key').fill(CREATOR_BOOTSTRAP_KEY);
-  await page.getByRole('button', { name: /^Sign in/ }).click();
+  await establishBrowserSession(page, CREATOR_BOOTSTRAP_KEY);
+  await page.reload();
 
   await expect(page.locator('#creatorShell')).toBeVisible();
   await expect(page.locator('#guestPortal')).toBeHidden();
@@ -75,8 +72,8 @@ test('mobile entrance and account sign-in are readable without public navigation
   await expect(page.locator('.format-rail')).toHaveCount(0);
 
   await page.getByRole('button', { name: /Enter StoryEngine/ }).click();
-  await expect(page.getByLabel('Account access key')).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Sign in/ })).toBeInViewport();
+  await expect(page.getByLabel('Account access key')).toHaveCount(0);
+  await expect(page.locator('#accountUnavailable')).toBeInViewport();
   await expect(page.locator('#creatorShell')).toBeHidden();
 
   const horizontalOverflow = await page.evaluate(() =>
