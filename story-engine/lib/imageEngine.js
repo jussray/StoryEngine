@@ -19,7 +19,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { ensureArtifactSchema } from './artifactValidation.js';
 import { log } from '../models/eventModel.js';
 import { VIDEO_VISUAL_STYLES } from './visualStyleCatalog.js';
@@ -34,6 +34,7 @@ export const IMAGE_JOB_STATUSES = Object.freeze([
 
 const SUBMIT_TIMEOUT_MS = 30_000;
 const STALE_RESERVATION_MS = 120_000;
+const MAX_PROVIDER_OUTPUT_BYTES = 25 * 1024 * 1024;
 
 const MODEL_RATES_USD = Object.freeze({
   'black-forest-labs/flux-schnell': 0.003,
@@ -378,10 +379,27 @@ function imageFormat(bytes) {
   return null;
 }
 
+function assertProviderOutputUrl(outputUrl) {
+  let url;
+  try { url = new URL(outputUrl); } catch { throw new Error('Provider output URL is invalid.'); }
+  // Provider output is untrusted input: HTTPS Replicate delivery hosts only,
+  // never arbitrary/internal URLs (SSRF guard), no embedded credentials.
+  if (url.protocol !== 'https:' || url.username || url.password ||
+      !(url.hostname === 'replicate.delivery' || url.hostname.endsWith('.replicate.delivery'))) {
+    throw new Error('Provider output URL is outside the trusted Replicate delivery boundary.');
+  }
+  return url.href;
+}
+
 async function copyProviderOutput(db, job, outputUrl, deps) {
-  const response = await providerFetch(deps, outputUrl, {});
+  const trustedUrl = assertProviderOutputUrl(outputUrl);
+  const response = await providerFetch(deps, trustedUrl, { redirect: 'error', signal: AbortSignal.timeout(SUBMIT_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`Provider output download failed with HTTP ${response.status}.`);
+  if (Number(response.headers?.get?.('content-length') || 0) > MAX_PROVIDER_OUTPUT_BYTES) {
+    throw new Error('Provider output exceeds the maximum image size.');
+  }
   const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > MAX_PROVIDER_OUTPUT_BYTES) throw new Error('Provider output exceeds the maximum image size.');
   const format = imageFormat(bytes);
   if (!bytes.length || !format) throw new Error('Provider output was empty or not a recognized image (png/jpeg/webp).');
   const dir = imageStorageDir();
@@ -477,10 +495,14 @@ export async function pollImageGenerationJob(db, jobId, deps = {}) {
 
 export function getImageGenerationFile(db, jobId) {
   const job = getImageGenerationJob(db, jobId);
-  if (!job || job.status !== 'succeeded' || !job.storage_path || !existsSync(job.storage_path)) return null;
-  const ext = job.storage_path.split('.').pop();
+  if (!job || job.status !== 'succeeded' || !job.storage_path) return null;
+  const resolved = resolve(job.storage_path);
+  const allowed = resolve(imageStorageDir());
+  if (resolved !== allowed && !resolved.startsWith(allowed + sep)) return null;
+  if (!existsSync(resolved)) return null;
+  const ext = resolved.split('.').pop();
   const contentType = ext === 'jpg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
-  return { job, path: job.storage_path, filename: job.storage_path.split('/').pop(), content_type: contentType };
+  return { job, path: resolved, filename: basename(resolved), content_type: contentType };
 }
 
 export function imageEngineOverview(db) {

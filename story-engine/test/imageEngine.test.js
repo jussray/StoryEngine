@@ -425,3 +425,34 @@ test('actual billed cost stays unknown even for historical rows that copied the 
     assert.equal(imageEngineOverview(db).recent_jobs[0].actual_cost_usd,null);
   } finally { db.close(); }
 });
+
+test('provider output outside Replicate delivery boundary is never fetched (SSRF guard)', async () => {
+  const db = fixtureDb();
+  try {
+    await withToken(async () => {
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'ssrf guard scene', max_cost_usd: 0.05 });
+      let downloads = 0;
+      const fetchImpl = async (url, options = {}) => {
+        const href = String(url);
+        if (href.includes('/v1/models/')) return { ok: true, status: 201, json: async () => ({ id: 'pred_ssrf', status: 'starting' }) };
+        if (href.includes('/v1/predictions/')) return { ok: true, status: 200, json: async () => ({ id: 'pred_ssrf', status: 'succeeded', output: ['https://169.254.169.254/latest/meta-data/'] }) };
+        downloads += 1;
+        throw new Error(`Unexpected fetch: ${href}`);
+      };
+      await submitImageGenerationJob(db, job.job_id, { fetchImpl });
+      const done = await pollImageGenerationJob(db, job.job_id, { fetchImpl });
+      assert.equal(downloads, 0);
+      assert.equal(done.status, 'copy_failed');
+      assert.match(done.error.message, /trusted Replicate delivery boundary/);
+    });
+  } finally { db.close(); }
+});
+
+test('stored image path outside the output directory is never served (traversal guard)', async () => {
+  const db = fixtureDb();
+  try {
+    const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'traversal guard scene', max_cost_usd: 0.05 });
+    db.prepare(`UPDATE story_image_jobs SET status='succeeded', storage_path='/etc/passwd' WHERE job_id=?`).run(job.job_id);
+    assert.equal(getImageGenerationFile(db, job.job_id), null);
+  } finally { db.close(); }
+});
