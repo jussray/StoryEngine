@@ -16,6 +16,13 @@ test('public front door has only the immersive portal and real sign-in, no tools
   assert.doesNotMatch(html, /data-quick-medium=/);
   assert.doesNotMatch(html, /feature-tile/);
   assert.doesNotMatch(html, /Continue with Google|Continue with Apple/);
+  // Reference blueprint 2026-12-17 elements, auth truth preserved above.
+  assert.match(html, /class="se-logo"/);
+  assert.match(html, /Turn ideas into visual stories\./);
+  assert.match(html, /Same<br \/>Moments/);
+  assert.match(html, /Your ideas\.<br \/>Your style\./);
+  for (const chip of ['Anime','Cinematic','3D / Pixar','Comic','Sketch']) assert.match(html, new RegExp(chip.replace('/','\\/')));
+  for (const f of ['Image to Story','Story Templates','AI Characters','Voice + Dialog','Scenes &amp; Comics','Edit &amp; Remix','Styles &amp; Worlds']) assert.ok(html.includes(f), f);
 });
 
 test('creator workflow remains present behind the authenticated screen', () => {

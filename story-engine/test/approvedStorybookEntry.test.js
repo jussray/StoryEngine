@@ -53,6 +53,10 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   assert.equal((html.match(/<figure class="storybook-panel(?: |")/g)||[]).length,5);
   assert.equal(html.split(comicDataUri).length - 1, 2);
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);
+  assert.match(html,/class="se-logo"/);
+  assert.match(html,/Turn ideas into visual stories\./);
+  assert.match(css,/\.sticky-note/);
+  assert.match(css,/\.feature-rails/);
 });
 
 test('each story genre has its own source art and Real Life centers the realistic girl', () => {
