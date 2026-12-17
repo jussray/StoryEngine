@@ -9,18 +9,21 @@ import { requireRole, requireWorkspaceAccess } from '../lib/securityContext.js';
 import {
   IMAGE_ENGINE_OPTIONS,
   createImageGenerationJob,
+  deleteImageGenerationJob,
   getImageGenerationFile,
   getImageGenerationJob,
   getWorkspaceCover,
   imageEngineOverview,
   listImageGenerationJobs,
   pollImageGenerationJob,
+  pruneOldImageJobs,
   submitImageGenerationJob
 } from '../lib/imageEngine.js';
 
 function jobStatus(error) {
   if (/not found/i.test(error?.message || '')) return 404;
   if (error?.code === 'IMAGE_COST_CAP_EXCEEDED') return 422;
+  if (error?.code === 'IMAGE_JOB_IN_FLIGHT') return 409;
   return 400;
 }
 
@@ -87,10 +90,31 @@ export default function imageEngineRoutes(router, db) {
         'Content-Length': String(stat.size),
         'Content-Disposition': `inline; filename="${file.filename}"`,
         'Cache-Control': 'private, no-store',
+        'X-Content-Hash': file.job.content_hash || '',
         'X-Content-Type-Options': 'nosniff'
       });
-      createReadStream(file.path).pipe(res);
+      const stream = createReadStream(file.path);
+      stream.on('error', () => { if (!res.headersSent) json(res, 500, { error: 'Generated image could not be read.' }); else res.end(); });
+      req.on('close', () => stream.destroy());
+      stream.pipe(res);
     } catch { json(res, 500, { error: 'Generated image could not be read.' }); }
+  });
+
+  router.delete('/api/image-engine/jobs/:job_id', (req, res) => {
+    try {
+      const job = getImageGenerationJob(db, req.params.job_id);
+      if (!job) return json(res, 404, { error: 'Image job not found.' });
+      if (!requireWorkspaceAccess(req, res, job.workspace_id)) return;
+      json(res, 200, deleteImageGenerationJob(db, req.params.job_id));
+    } catch (error) { json(res, jobStatus(error), { error: error.message, code: error.code || null }); }
+  });
+
+  router.post('/api/workspaces/:workspace_id/image-jobs/prune', (req, res) => {
+    if (!requireWorkspaceAccess(req, res, req.params.workspace_id)) return;
+    try {
+      const days = Math.max(1, Math.min(365, Number.parseInt(req.body?.max_age_days, 10) || 30));
+      json(res, 200, { ...pruneOldImageJobs(db, { workspace_id: req.params.workspace_id, maxAgeMs: days * 24 * 60 * 60 * 1000 }), max_age_days: days });
+    } catch (error) { json(res, 500, { error: error.message }); }
   });
 
   router.get('/api/workspaces/:workspace_id/image-jobs', (req, res) => {

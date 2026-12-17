@@ -18,7 +18,7 @@
 // closed with a named state (provider_unconfigured) and never fakes success.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { ensureArtifactSchema } from './artifactValidation.js';
 import { log } from '../models/eventModel.js';
@@ -62,11 +62,23 @@ function safeJson(value, fallback) {
   try { return JSON.parse(value); } catch { return fallback; }
 }
 
+// The bearer token must only ever travel to Replicate's own API host. An
+// env override pointing elsewhere is untrusted config, not a feature:
+// fail closed (no fetch at all) instead of leaking the token.
+export function trustedProviderApiBase(raw = process.env.REPLICATE_API_BASE) {
+  const value = text(raw, 'https://api.replicate.com').replace(/\/+$/, '');
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && url.hostname === 'api.replicate.com' && !url.username && !url.password && !url.search && !url.hash) return url.origin;
+  } catch { /* fall through */ }
+  return null;
+}
+
 function providerConfig() {
   return {
     token: process.env.REPLICATE_API_TOKEN || '',
     model: process.env.REPLICATE_IMAGE_MODEL || 'black-forest-labs/flux-schnell',
-    apiBase: process.env.REPLICATE_API_BASE || 'https://api.replicate.com'
+    apiBase: trustedProviderApiBase()
   };
 }
 
@@ -189,6 +201,8 @@ export function buildImagePrompt(db, input = {}) {
   const subject = text(input.prompt) || (purpose === 'book_cover'
     ? `Book cover art for "${story.title}"${story.genre ? `, a ${story.genre} book` : ''}. ${story.pitch || ''} Cover composition with clean negative space at the top for the title, no text, no letters, no watermark.`
     : `A scene from "${story.title}". ${story.pitch || ''}`);
+  if (subject.length > 4000) throw Object.assign(new Error('Image prompt is too long (max 4000 characters).'), { code: 'IMAGE_PROMPT_TOO_LONG' });
+  if (text(input.negative_prompt).length > 1000) throw Object.assign(new Error('Image negative prompt is too long (max 1000 characters).'), { code: 'IMAGE_PROMPT_TOO_LONG' });
   const memoryContext = projectMemoryPromptContext(projectMemory);
   const styled = style
     ? `${subject} Style: ${style.language}. Palette: ${style.palette}.`
@@ -322,9 +336,9 @@ export async function submitImageGenerationJob(db, jobId, deps = {}) {
   }
 
   const { token, apiBase } = providerConfig();
-  if (!token) {
+  if (!token || !apiBase) {
     db.prepare(`UPDATE story_image_jobs SET status='provider_unconfigured',error_json=?,updated_at=? WHERE job_id=? AND submission_contract=1 AND provider_prediction_id IS NULL AND status IN ('queued','provider_unconfigured')`)
-      .run(JSON.stringify({ code: 'REPLICATE_NOT_CONFIGURED', message: 'REPLICATE_API_TOKEN is not set; image generation is unconfigured and no provider request was made.' }), Date.now(), jobId);
+      .run(JSON.stringify({ code: 'REPLICATE_NOT_CONFIGURED', message: !apiBase ? 'REPLICATE_API_BASE is outside the trusted Replicate API boundary; no provider request was made.' : 'REPLICATE_API_TOKEN is not set; image generation is unconfigured and no provider request was made.' }), Date.now(), jobId);
     log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.provider_unconfigured', payload: { job_id: jobId } });
     return getImageGenerationJob(db, jobId);
   }
@@ -406,11 +420,22 @@ async function copyProviderOutput(db, job, outputUrl, deps) {
   mkdirSync(dir, { recursive: true });
   const filename = `${job.job_id}.${format.ext}`;
   const path = join(dir, filename);
-  writeFileSync(path, bytes);
   const contentHash = createHash('sha256').update(bytes).digest('hex');
-  // Verify the durable copy: bytes on disk must hash to the downloaded bytes.
-  const onDisk = statSync(path);
-  if (onDisk.size !== bytes.length) throw new Error('Durable copy verification failed: size mismatch after write.');
+  // Atomic publish: unique temp file, hash-verify the bytes actually on
+  // disk, then rename — a concurrent poll or a crash never leaves a torn
+  // file at the served path.
+  const tempPath = join(dir, `${job.job_id}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tempPath, bytes);
+    const onDiskHash = createHash('sha256').update(readFileSync(tempPath)).digest('hex');
+    if (onDiskHash !== contentHash || statSync(tempPath).size !== bytes.length) {
+      throw new Error('Durable copy verification failed: on-disk hash mismatch after write.');
+    }
+    renameSync(tempPath, path);
+  } catch (error) {
+    try { unlinkSync(tempPath); } catch { /* best effort */ }
+    throw error;
+  }
   return { path, filename, content_hash: contentHash, byte_size: bytes.length, ...format };
 }
 
@@ -420,11 +445,13 @@ export async function pollImageGenerationJob(db, jobId, deps = {}) {
   if (!job) throw new Error('Image job not found.');
   if (!job.provider_prediction_id || job.status === 'succeeded' || job.status === 'failed') return job;
   const { token, apiBase } = providerConfig();
-  if (!token) return job;
+  if (!token || !apiBase) return job;
 
   let prediction;
   try {
     const response = await providerFetch(deps, `${apiBase}/v1/predictions/${job.provider_prediction_id}`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(SUBMIT_TIMEOUT_MS),
       headers: { Authorization: `Bearer ${token}` }
     });
     if (!response.ok) throw new Error(`Replicate prediction read failed with HTTP ${response.status}.`);
@@ -483,12 +510,19 @@ export async function pollImageGenerationJob(db, jobId, deps = {}) {
     cost_note: 'Actual spend is not verified without an independent provider billing record.',
     completed_at: now
   };
+  let wonCompletion = false;
   db.transaction(() => {
+    // Atomic completion claim: concurrent polls of the same prediction may
+    // both download, but exactly one transitions the job and records the
+    // artifact — never duplicate artifacts/receipts for one paid image.
+    const claim = db.prepare(`UPDATE story_image_jobs SET status='succeeded',artifact_id=?,storage_path=?,content_hash=?,provider_output_url=?,actual_cost_usd=NULL,receipt_json=?,error_json='{}',updated_at=? WHERE job_id=? AND status IN ('processing','copy_failed')`)
+      .run(artifactId, stored.path, stored.content_hash, outputUrl, JSON.stringify(receipt), now, jobId);
+    if (!claim.changes) return;
+    wonCompletion = true;
     db.prepare(`INSERT INTO story_artifacts (artifact_id,run_id,workspace_id,kind,title,status,content_hash,html,metadata_json,validation_json,created_at,updated_at) VALUES (?,?,?,'generated_image',?,'generated',?,'',?,'{}',?,?)`)
       .run(artifactId, jobId, job.workspace_id, job.purpose === 'book_cover' ? 'Book cover image' : 'Story image', stored.content_hash, JSON.stringify({ image_job_id: jobId, ...receipt }), now, now);
-    db.prepare(`UPDATE story_image_jobs SET status='succeeded',artifact_id=?,storage_path=?,content_hash=?,provider_output_url=?,actual_cost_usd=NULL,receipt_json=?,error_json='{}',updated_at=? WHERE job_id=?`)
-      .run(artifactId, stored.path, stored.content_hash, outputUrl, JSON.stringify(receipt), now, jobId);
   })();
+  if (!wonCompletion) return getImageGenerationJob(db, jobId);
   log(db, { workspace_id: job.workspace_id, mode: 'image_engine', event_type: 'image.job.succeeded', payload: { job_id: jobId, artifact_id: artifactId, content_hash: stored.content_hash, byte_size: stored.byte_size, purpose: job.purpose, visual_style: job.visual_style } });
   return getImageGenerationJob(db, jobId);
 }
@@ -503,6 +537,46 @@ export function getImageGenerationFile(db, jobId) {
   const ext = resolved.split('.').pop();
   const contentType = ext === 'jpg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
   return { job, path: resolved, filename: basename(resolved), content_type: contentType };
+}
+
+const DELETABLE_STATUSES = Object.freeze(['queued', 'provider_unconfigured', 'submit_failed', 'succeeded', 'failed']);
+
+function unlinkStoredImage(storagePath) {
+  if (!storagePath) return;
+  const resolved = resolve(storagePath);
+  const allowed = resolve(imageStorageDir());
+  if (resolved !== allowed && !resolved.startsWith(allowed + sep)) return; // traversal guard
+  try { unlinkSync(resolved); } catch { /* best effort */ }
+}
+
+// Retention: terminal jobs can be deleted with their stored bytes. In-flight
+// or uncertain (paid/possibly-paid) jobs refuse — deleting the only resume
+// handle would orphan a provider prediction.
+export function deleteImageGenerationJob(db, jobId) {
+  ensureImageEngineSchema(db);
+  const row = db.prepare('SELECT * FROM story_image_jobs WHERE job_id=?').get(jobId);
+  if (!row) return null;
+  if (!DELETABLE_STATUSES.includes(row.status)) {
+    throw Object.assign(new Error(`Image job in status '${row.status}' cannot be deleted.`), { code: 'IMAGE_JOB_IN_FLIGHT' });
+  }
+  unlinkStoredImage(row.storage_path);
+  db.prepare('DELETE FROM story_image_jobs WHERE job_id=?').run(jobId);
+  log(db, { workspace_id: row.workspace_id, mode: 'image_engine', event_type: 'image.job.deleted', payload: { job_id: jobId, status: row.status } });
+  return { job_id: jobId, workspace_id: row.workspace_id, deleted: true };
+}
+
+export function pruneOldImageJobs(db, { workspace_id, maxAgeMs = 30 * 24 * 60 * 60 * 1000 } = {}) {
+  ensureImageEngineSchema(db);
+  const workspaceId = text(workspace_id);
+  if (!workspaceId) throw new Error('workspace_id is required.');
+  const cutoff = Date.now() - Math.max(0, Number(maxAgeMs) || 0);
+  const rows = db.prepare(`SELECT job_id,storage_path FROM story_image_jobs WHERE workspace_id=? AND status IN ('succeeded','failed') AND created_at<?`)
+    .all(workspaceId, cutoff);
+  for (const row of rows) {
+    unlinkStoredImage(row.storage_path);
+    db.prepare('DELETE FROM story_image_jobs WHERE job_id=?').run(row.job_id);
+  }
+  return { workspace_id: workspaceId, removed: rows.length };
 }
 
 export function imageEngineOverview(db) {

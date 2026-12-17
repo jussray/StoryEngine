@@ -8,12 +8,15 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   createImageGenerationJob,
+  deleteImageGenerationJob,
   getImageGenerationFile,
   getImageGenerationJob,
   getWorkspaceCover,
   imageEngineOverview,
   listResumableImageJobs,
   pollImageGenerationJob,
+  pruneOldImageJobs,
+  trustedProviderApiBase,
   submitImageGenerationJob
 } from '../lib/imageEngine.js';
 import { createMemoryEntity, updateMemoryEntity } from '../lib/memoryEngine.js';
@@ -454,5 +457,80 @@ test('stored image path outside the output directory is never served (traversal 
     const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'traversal guard scene', max_cost_usd: 0.05 });
     db.prepare(`UPDATE story_image_jobs SET status='succeeded', storage_path='/etc/passwd' WHERE job_id=?`).run(job.job_id);
     assert.equal(getImageGenerationFile(db, job.job_id), null);
+  } finally { db.close(); }
+});
+
+
+test('an untrusted provider API base never receives the bearer token', async () => {
+  const db = fixtureDb();
+  const prior = process.env.REPLICATE_API_BASE;
+  process.env.REPLICATE_API_BASE = 'https://evil.example.com';
+  try {
+    assert.equal(trustedProviderApiBase(), null);
+    assert.equal(trustedProviderApiBase('https://api.replicate.com/'), 'https://api.replicate.com');
+    assert.equal(trustedProviderApiBase('http://api.replicate.com'), null);
+    await withToken(async () => {
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'A lantern door in a storm.' });
+      const fake = fakeReplicate();
+      const submitted = await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
+      assert.equal(submitted.status, 'provider_unconfigured');
+      assert.equal(fake.calls.creates, 0);
+    });
+  } finally {
+    if (prior === undefined) delete process.env.REPLICATE_API_BASE; else process.env.REPLICATE_API_BASE = prior;
+    db.close();
+  }
+});
+
+test('oversized prompts are refused before any job row exists', () => {
+  const db = fixtureDb();
+  try {
+    assert.throws(
+      () => createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'x'.repeat(4001) }),
+      /too long/
+    );
+  } finally { db.close(); }
+});
+
+test('concurrent polls of one prediction record exactly one artifact', async () => {
+  const db = fixtureDb();
+  try {
+    await withToken(async () => {
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Concurrent cover scene.' });
+      const fake = fakeReplicate();
+      await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
+      const [a, b] = await Promise.all([
+        pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl }),
+        pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl })
+      ]);
+      assert.equal(a.status, 'succeeded');
+      assert.equal(b.status, 'succeeded');
+      const artifacts = db.prepare(`SELECT COUNT(*) AS n FROM story_artifacts WHERE kind='generated_image'`).get();
+      assert.equal(Number(artifacts.n), 1);
+    });
+  } finally { db.close(); }
+});
+
+test('terminal jobs delete with their bytes; prune is workspace-scoped retention', async () => {
+  const db = fixtureDb();
+  try {
+    await withToken(async () => {
+      const job = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Delete me scene.' });
+      const fake = fakeReplicate();
+      await submitImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
+      const done = await pollImageGenerationJob(db, job.job_id, { fetchImpl: fake.fetchImpl });
+      assert.equal(done.status, 'succeeded');
+      assert.ok(existsSync(done.storage_path));
+      const deleted = deleteImageGenerationJob(db, job.job_id);
+      assert.equal(deleted.deleted, true);
+      assert.equal(existsSync(done.storage_path), false);
+      assert.equal(getImageGenerationJob(db, job.job_id), null);
+
+      const old = createImageGenerationJob(db, { workspace_id: 'workspace_image_test', purpose: 'story_image', prompt: 'Prune me scene.' });
+      db.prepare(`UPDATE story_image_jobs SET status='failed', created_at=? WHERE job_id=?`).run(Date.now() - 40 * 24 * 60 * 60 * 1000, old.job_id);
+      const pruned = pruneOldImageJobs(db, { workspace_id: 'workspace_image_test', maxAgeMs: 30 * 24 * 60 * 60 * 1000 });
+      assert.equal(pruned.removed, 1);
+      assert.equal(getImageGenerationJob(db, old.job_id), null);
+    });
   } finally { db.close(); }
 });
