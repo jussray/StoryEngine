@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -69,4 +70,10 @@ test('format directory is inside the authenticated creator view and matches avai
   const choices = [...html.matchAll(/data-value="(book|movie|series|song|game|comic|podcast)"/g)].map(m => m[1]);
   assert.deepEqual(listed, choices);
   assert.equal(listed.length, 7);
+});
+
+test('public HTML pins the storybook stylesheet to its current bytes', () => {
+  const bytes = readFileSync(new URL('../public/storybook-entry.css', import.meta.url));
+  const fingerprint = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  assert.ok(html.includes(`href="/storybook-entry.css?v=${fingerprint}"`));
 });

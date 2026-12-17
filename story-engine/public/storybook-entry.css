@@ -196,7 +196,8 @@
 .storybook-reference { display: block; width: 100%; height: auto; }
 #guestPortal .portal-brand .se-logo,
 #guestPortal .portal-brand h1,
-#guestPortal .portal-brand .portal-tagline {
+#guestPortal .portal-brand .portal-tagline,
+#guestLogin .login-brand {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -211,14 +212,14 @@
 .login-reference-stage {
   position: relative;
   z-index: 1;
-  width: min(1024px, 100%, 85svh);
+  width: min(1024px, 100%, 72svh);
   aspect-ratio: 1024 / 790;
   overflow: hidden;
   margin: 0 auto;
 }
 .login-reference-stage img { display: block; width: 100%; height: auto; }
 #guestLogin .login-shade { pointer-events: none; }
-#guestLogin .login-brand { position: static; transform: none; z-index: 2; }
+#guestLogin .login-brand { transform: none; }
 #guestLogin .login-glass {
   z-index: 2;
   border-color: #fd9ae4;
