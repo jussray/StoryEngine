@@ -28,13 +28,20 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
   const metadata = /<meta name="agent:instructions"[^>]*><meta name="agent:endpoint"[^>]*><meta name="agent:method"[^>]*><meta name="agent:documentation"[^>]*>/g;
   const head = html.slice(0, headEnd);
   const tagged = [...head.matchAll(metadata)];
+  const bridgeIndex = head.indexOf(WEB_MCP_BRIDGE);
+  const uniqueBridge = bridgeIndex >= 0 && html.indexOf(WEB_MCP_BRIDGE, bridgeIndex + WEB_MCP_BRIDGE.length) < 0;
+  const isBrandLink = value => /^<link rel="stylesheet" href="\/brand\.css"\s*\/>/.test(value);
   if (tagged.length === 1 && fingerprint(tagged[0][0]) === SEARCH_METADATA) {
     const afterMetadata = head.slice(tagged[0].index + tagged[0][0].length);
-    const pinnedWebMcp = afterMetadata.startsWith(WEB_MCP_BRIDGE);
+    const pinnedWebMcp = uniqueBridge && afterMetadata.startsWith(WEB_MCP_BRIDGE);
     const suffix = pinnedWebMcp ? afterMetadata.slice(WEB_MCP_BRIDGE.length) : afterMetadata;
-    if (/^<link rel="stylesheet" href="\/brand\.css"\s*\/>/.test(suffix)) {
+    if (isBrandLink(suffix)) {
       html = head.slice(0, tagged[0].index) + suffix + html.slice(headEnd);
     }
+  } else if (tagged.length === 0 && uniqueBridge) {
+    // Cloudflare may inject the bridge without the optional search metadata.
+    const suffix = head.slice(bridgeIndex + WEB_MCP_BRIDGE.length);
+    if (isBrandLink(suffix)) html = head.slice(0, bridgeIndex) + suffix + html.slice(headEnd);
   }
 
   const bodyEnd = html.lastIndexOf('</body>');
