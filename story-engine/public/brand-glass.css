@@ -81,7 +81,12 @@ input:focus, textarea:focus, select:focus {
 /* Motion is hover/scroll only: content never waits on animation. */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after {
+  /* Kill brand motion only. Movie preview (#beats) keeps motion.css's
+     1ms collapse (0.001s) so beat/save feedback state stays truthful;
+     a universal animation:none here computed 0s and broke that contract. */
+  *:not(#beats, #beats *),
+  *:not(#beats, #beats *)::before,
+  *:not(#beats, #beats *)::after {
     animation: none !important; transition: none !important;
   }
 }

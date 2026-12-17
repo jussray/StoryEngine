@@ -28,4 +28,8 @@ test('brand-glass carries reference palette, glass, smooth scroll, motion guard'
   assert.doesNotMatch(css, /opacity: 0/);
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /animation: none !important/);
+  // Reduced-motion kill switch is scoped: movie preview (#beats) excluded
+  // so motion.css 1ms collapse (0.001s) governs beat/save feedback.
+  assert.match(css, /\*:not\(#beats, #beats \*\)/);
+  assert.doesNotMatch(css, /\*, \*::before, \*::after \{\s*animation: none/);
 });
