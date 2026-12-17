@@ -49,3 +49,16 @@ test('homepage parity does not discard unrecognized script spellings or boundary
     assert.notEqual(normalize(sameApp), home);
   }
 });
+
+test('homepage parity handles the pinned WebMCP script without the optional search tuple', () => {
+  const bridge = '<script type="module" async fetchpriority="low" src="https://storyengine.jussco.company/.webmcp/bridge.js" data-packs="c2pa,mcp-server-client"></script>';
+  assert.equal(normalize(home.replace('<link', bridge + '<link')), home);
+  assert.equal(normalize(patched.replace('<link', bridge + '<link')), home);
+  for (const altered of [
+    home.replace('<link', bridge + bridge + '<link'),
+    home.replace('</head>', bridge + '</head>'),
+    home.replace('<link', bridge.replace('mcp-server-client', 'unknown') + '<link'),
+    home.replace('<link', bridge.replace('storyengine.jussco.company', 'other.example') + '<link'),
+    home.replace('<link', bridge + '<link').replace('</body>', bridge + '</body>'),
+  ]) assert.equal(normalize(altered), altered);
+});
