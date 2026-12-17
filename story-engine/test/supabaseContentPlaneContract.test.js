@@ -71,3 +71,12 @@ test('Supabase repository config is seed-safe and exposes only expected API sche
   assert.match(config, /\[db\.seed\][\s\S]*enabled\s*=\s*false/);
   assert.doesNotMatch(config, /(secret|password|token)\s*=/i);
 });
+
+test('recorded RLS helper revocation is restored as an exact migration, without granting public execution', () => {
+  // Audited read-only against Supabase migration history for StoryEngine on 2026-12-16.
+  const sql = readFileSync(
+    join(__dirname, '../../supabase/migrations/20261112220817_revoke_rls_auto_enable_public_execute.sql'),
+    'utf8'
+  );
+  assert.equal(sql.trim(), 'REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;');
+});
