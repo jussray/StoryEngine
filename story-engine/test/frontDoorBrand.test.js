@@ -9,8 +9,9 @@ const css = readFileSync(new URL('../public/front-door-cinematic.css', import.me
 test('public front door has only the immersive portal and real sign-in, no tools or bottom cards', () => {
   assert.match(html, /id="guestPortal"/);
   assert.match(html, /id="guestLogin"/);
-  assert.match(html, /id="loginAccessKey"/);
-  assert.match(html, /id="loginForm"/);
+  assert.doesNotMatch(html, /loginAccessKey|Account access key|signInWithAccessKey/);
+  assert.match(html, /id="emailLoginForm"/);
+  assert.match(html, /id="accountUnavailable"/);
   assert.match(html, /id="creatorShell"[^>]*hidden/);
   assert.doesNotMatch(html, /class="format-rail"/);
   assert.doesNotMatch(html, /data-quick-medium=/);
@@ -30,7 +31,7 @@ test('creator workflow remains present behind the authenticated screen', () => {
     assert.match(html, new RegExp(`id="${id}"`));
   }
   assert.match(html, /L99Auth\.currentSession/);
-  assert.match(html, /L99Auth\.signInWithAccessKey/);
+  assert.match(html, /L99Auth\.signInWithEmail/);
   assert.match(html, /id="signOutBtn"/);
 });
 

@@ -5,12 +5,13 @@ test('only direct opt-in preview renders email sign-in', async ({ page, request 
   const proxied = await request.get('/?view=login', {headers:{'x-forwarded-host':'preview.example.test'}});
   expect(await proxied.text()).not.toContain('<meta name="storyengine-local-account-preview">');
   await page.goto('/?view=login');
+  await expect(page.getByLabel('Account access key')).toHaveCount(0);
   if (preview) {
     await expect(page.getByLabel('Email address')).toBeVisible();
-    await expect(page.getByLabel('Account access key')).toBeHidden();
+    await expect(page.locator('#accountUnavailable')).toBeHidden();
   } else {
     await expect(page.getByLabel('Email address')).toBeHidden();
-    await expect(page.getByLabel('Account access key')).toBeVisible();
+    await expect(page.locator('#accountUnavailable')).toBeVisible();
   }
 });
 

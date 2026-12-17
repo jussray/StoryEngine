@@ -46,10 +46,10 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   const html = readFileSync(new URL('../public/front_door.html', import.meta.url),'utf8');
   const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url),'utf8');
   assert.match(html,/Ready to tell a story\?/);
-  assert.match(html,/id="loginAccessKey"/);
+  assert.doesNotMatch(html,/loginAccessKey|Account access key|signInWithAccessKey/);
   assert.match(html,/id="emailLoginForm"/);
   assert.match(html,/<!-- PUBLIC_ACCOUNT_SIGNUP -->/);
-  assert.match(html,/window\.L99Auth\.signInWithAccessKey/);
+  assert.match(html,/window\.L99Auth\.signInWithEmail/);
   assert.equal((html.match(/<figure class="storybook-panel(?: |")/g)||[]).length,5);
   assert.equal(html.split(comicDataUri).length - 1, 2);
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);

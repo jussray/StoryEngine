@@ -239,16 +239,6 @@
       <p class="login-eyebrow">Welcome to</p>
       <h1 id="loginTitle">Your stories are waiting.</h1>
       <p class="login-description">Sign in to enter your creative studio. Ready to tell a story?</p>
-      <form id="loginForm" autocomplete="off">
-        <label for="loginAccessKey">Account access key</label>
-        <div class="login-input-wrap">
-          <span aria-hidden="true">✧</span>
-          <input id="loginAccessKey" type="password" name="access_key" required autocomplete="off" spellcheck="false" placeholder="Enter your StoryEngine access key" />
-          <button type="button" id="toggleAccessKey" class="reveal-key" aria-label="Show access key" aria-pressed="false">Show</button>
-        </div>
-        <button class="login-submit" id="loginBtn" type="submit">Sign in <span aria-hidden="true">→</span></button>
-        <p class="login-message" id="loginMessage" role="alert" aria-live="polite"></p>
-      </form>
       <form id="emailLoginForm" class="hidden" method="post" action="/api/auth/public-account/login">
         <label for="loginEmail">Email address</label>
         <div class="login-input-wrap"><input id="loginEmail" name="email" type="email" autocomplete="username" maxlength="254" required /></div>
@@ -258,7 +248,7 @@
         <p class="login-message" id="emailLoginMessage" role="alert" aria-live="polite"></p>
       </form>
       <!-- PUBLIC_ACCOUNT_SIGNUP -->
-      <p class="login-footnote" id="accessKeyNote">Account access currently uses your authorized StoryEngine access key. Public email and social sign-in are not connected.</p>
+      <p class="login-footnote" id="accountUnavailable" role="status" tabindex="-1">Account sign-in is temporarily unavailable. Please try again later.</p>
       <button type="button" class="login-back" id="backToPortal">← Back to the storybook</button>
     </div>
   </section>
@@ -524,19 +514,15 @@
     const guestPortal = document.getElementById('guestPortal');
     const guestLogin = document.getElementById('guestLogin');
     const creatorShell = document.getElementById('creatorShell');
-    const loginForm = document.getElementById('loginForm');
-    const loginKey = document.getElementById('loginAccessKey');
-    const loginBtn = document.getElementById('loginBtn');
-    const loginMessage = document.getElementById('loginMessage');
     const emailForm = document.getElementById('emailLoginForm');
     const emailInput = document.getElementById('loginEmail');
     const passwordInput = document.getElementById('loginPassword');
     const emailBtn = document.getElementById('emailLoginBtn');
     const emailMessage = document.getElementById('emailLoginMessage');
     const accountPreview = Boolean(document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-login"]'));
+    const accountUnavailable = document.getElementById('accountUnavailable');
     if (accountPreview) {
-      loginForm.classList.add('hidden');
-      document.getElementById('accessKeyNote').classList.add('hidden');
+      accountUnavailable.classList.add('hidden');
       emailForm.classList.remove('hidden');
     }
 
@@ -582,7 +568,6 @@
       guestPortal.classList.remove('hidden');
       guestLogin.classList.add('hidden');
       creatorShell.classList.add('hidden');
-      loginMessage.textContent = '';
       emailMessage.textContent = '';
       passwordInput.value = '';
     }
@@ -592,7 +577,7 @@
       guestPortal.classList.add('hidden');
       guestLogin.classList.remove('hidden');
       creatorShell.classList.add('hidden');
-      (accountPreview ? emailInput : loginKey).focus({ preventScroll: true });
+      (accountPreview ? emailInput : accountUnavailable).focus({ preventScroll: true });
     }
 
     const creatorRoles = new Set(['creator', 'editor', 'reviewer', 'release_manager', 'administrator']);
@@ -601,7 +586,6 @@
       guestPortal.classList.add('hidden');
       guestLogin.classList.add('hidden');
       creatorShell.classList.remove('hidden');
-      loginKey.value = '';
       renderIntentControls(session);
     }
 
@@ -611,34 +595,6 @@
 
     document.getElementById('enterBtn').addEventListener('click', showLogin);
     document.getElementById('backToPortal').addEventListener('click', showPortal);
-    document.getElementById('toggleAccessKey').addEventListener('click', event => {
-      const reveal = loginKey.type === 'password';
-      loginKey.type = reveal ? 'text' : 'password';
-      event.currentTarget.setAttribute('aria-pressed', String(reveal));
-      event.currentTarget.textContent = reveal ? 'Hide' : 'Show';
-      event.currentTarget.setAttribute('aria-label', reveal ? 'Hide access key' : 'Show access key');
-    });
-
-    loginForm.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (!loginKey.value.trim()) return;
-      const key = loginKey.value;
-      loginKey.value = '';
-      loginBtn.disabled = true;
-      loginMessage.textContent = 'Checking your account…';
-      try {
-        const session = await window.L99Auth.signInWithAccessKey(key);
-        if (!allowCreator(session)) throw new Error('This account does not have creator access.');
-        showCreator(session);
-        window.scrollTo({ top: 0, behavior: 'instant' });
-      } catch (error) {
-        loginMessage.textContent = error.message || 'Sign-in was not completed.';
-        loginKey.focus();
-      } finally {
-        loginBtn.disabled = false;
-      }
-    });
-
     emailForm.addEventListener('submit', async event => {
       event.preventDefault();
       if (!accountPreview || emailBtn.disabled || !emailForm.reportValidity()) return;
