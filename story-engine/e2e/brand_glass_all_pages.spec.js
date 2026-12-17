@@ -7,10 +7,8 @@ const PAGES = [
   'front_door.html',
   'story_home.html',
   'story_engine.html',
-  'studio.html',
   'movie.html',
   'video_studio.html',
-  'mission_control.html',
   'chapters.html'
 ];
 
