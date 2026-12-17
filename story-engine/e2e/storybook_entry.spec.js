@@ -1,4 +1,5 @@
 import {test, expect} from '@playwright/test';
+import { establishBrowserSession } from './session.js';
 
 test('storybook entrance displays five visibly distinct genres and approved slogan', async ({page}) => {
   await page.goto('/front_door.html');
@@ -31,8 +32,9 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
       page.locator('.login-reference-stage').boundingBox(),
       page.locator('.login-glass').boundingBox(),
     ]);
-    expect(frame.height / frame.width).toBeCloseTo(790 / 1024, 2);
-    expect(card.y).toBeGreaterThanOrEqual(frame.y + frame.height - 2);
+    expect(frame.height / frame.width).toBeCloseTo(820 / 1024, 2);
+    expect(frame.y + frame.height - card.y).toBeGreaterThanOrEqual(8);
+    expect(frame.y + frame.height - card.y).toBeLessThanOrEqual(30);
     await expect(page.getByLabel('Account access key')).toHaveCount(0);
     await expect(page.locator('#loginForm')).toHaveCount(0);
     const unavailable = page.getByRole('status').filter({hasText:'Account sign-in is temporarily unavailable.'});
@@ -80,8 +82,43 @@ for (const viewport of [{width: 1440, height: 900}, {width: 390, height: 844}]) 
     await page.screenshot({path:testInfo.outputPath('portal.png'), animations:'disabled'});
     await page.locator('#enterBtn').click();
     await expect(page.locator('#guestLogin .login-brand')).toHaveCSS('clip-path', 'inset(50%)');
-    await expect(page.getByRole('heading', {name:'Your stories are waiting.'})).toBeInViewport();
+    await expect(page.getByRole('heading', {name:'StoryEngine'})).toBeInViewport();
     await expect.poll(() => page.locator('.login-reference-stage img').evaluate(img => img.complete && img.naturalWidth === 1024)).toBe(true);
     await page.screenshot({path:testInfo.outputPath('entry.png'), animations:'disabled'});
   });
 }
+
+const livePages = [
+  ['/studio.html', '#forgeForm'],
+  ['/story_architect.html', '#architectForm'],
+  ['/chapter_builder.html', '#builderForm'],
+  ['/story_engine.html', '#creationCard'],
+  ['/video_studio.html', '#jobForm'],
+];
+
+test('glass is scoped to the live creator forms, not all dashboard pages', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await establishBrowserSession(page);
+  for (const [path, selector] of livePages) {
+    await page.goto(path);
+    await expect(page.locator('body')).toHaveAttribute('data-storybook-scroll', '');
+    await expect(page.locator(selector)).toHaveCSS('backdrop-filter', 'blur(16px) saturate(1.26)');
+    await expect(page.locator(selector)).toBeVisible();
+  }
+  await page.goto('/release_gate.html');
+  await expect(page.locator('link[href*="storybook-live-glass.css"]')).toHaveCount(0);
+});
+
+test('creator choices, keyboard focus, and reduced motion still work', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await establishBrowserSession(page);
+  await page.goto('/story_engine.html');
+  await expect(page.locator('body')).toHaveCSS('scroll-behavior', 'auto');
+  await page.getByRole('button', { name: /Movie/ }).click();
+  await expect(page.locator('[data-medium="movie"]')).toHaveClass(/active/);
+  await page.getByLabel('Your idea').fill('A story about a clock that remembers music.');
+  await expect(page.getByLabel('Your idea')).toHaveValue('A story about a clock that remembers music.');
+  await expect(page.getByLabel('Your idea')).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2)).toBe(true);
+});

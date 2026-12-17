@@ -213,7 +213,7 @@
   position: relative;
   z-index: 1;
   width: min(1024px, 100%, 72svh);
-  aspect-ratio: 1024 / 790;
+  aspect-ratio: 1024 / 820;
   overflow: hidden;
   margin: 0 auto;
 }
@@ -225,3 +225,18 @@
   border-color: #fd9ae4;
   box-shadow: 0 0 30px rgba(255,94,209,.34), 0 20px 58px rgba(8,2,25,.75);
 }
+
+/* The real form overlaps the open book, without showing the mock controls painted below. */
+#guestLogin .login-glass {
+  position: relative;
+  margin-top: clamp(-28px, -2.6vw, -10px);
+  text-align: center;
+  border: 1px solid #fd9ae4;
+  box-shadow: 0 0 26px #ff60d255, inset 0 1px #ffe5ff55, 0 22px 58px #080219cc;
+}
+#guestLogin .login-glass h1 {
+  font-size: clamp(36px, 6vw, 60px);
+  line-height: 1.08;
+}
+#guestLogin #emailLoginForm { text-align: start; }
+#guestLogin #accountUnavailable:focus-visible { outline: 2px solid #9de8ff; outline-offset: 4px; }
