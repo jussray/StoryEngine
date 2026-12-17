@@ -182,10 +182,14 @@
   <section id="guestPortal" class="guest-stage portal-stage" aria-labelledby="portalTitle">
     <div class="guest-art" aria-hidden="true"></div>
     <div class="portal-shade" aria-hidden="true"></div>
+    <aside class="sticky-note sticky-note--left" aria-hidden="true">Same<br />Moments<br />New<br />Worlds <span>♡</span></aside>
+    <aside class="sticky-note sticky-note--right" aria-hidden="true">Your ideas.<br />Your style.<br />Your story.<br />Your Worlds. <span>♡</span></aside>
+    <aside class="sticky-note sticky-note--genres" aria-hidden="true">Different<br />Genres<br />Different<br />Styles<br />All Inside<br />Your Story <span>♡</span></aside>
     <div class="portal-brand" aria-label="StoryEngine">
-      <div class="portal-sigil" aria-hidden="true">✧</div>
+      <svg class="se-logo" viewBox="0 0 120 92" role="img" aria-label="StoryEngine neon open book with crown"><defs><linearGradient id="seLogoGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff6fd8"/><stop offset=".52" stop-color="#9d7cff"/><stop offset="1" stop-color="#4fb8ff"/></linearGradient></defs><path class="se-logo-crown" d="M42 22 L50 8 L60 19 L70 8 L78 22 L74 30 H46 Z"/><path class="se-logo-book" d="M60 42 C48 32 30 30 16 36 V76 C30 70 48 72 60 82 C72 72 90 70 104 76 V36 C90 30 72 32 60 42 Z"/><path class="se-logo-spine" d="M60 42 V82"/></svg>
       <h1 id="portalTitle" class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></h1>
-      <p>Ready to tell a story?</p>
+      <p class="portal-tagline">Turn ideas into visual stories. <span aria-hidden="true">♡</span></p>
+      <p class="portal-slogan">Ready to tell a story?</p>
     </div>
     <div class="storybook-stage" aria-hidden="true">
       <div class="storybook-glow"></div>
@@ -204,8 +208,22 @@
       </div>
     </div>
     <div class="portal-entry">
+      <ul class="style-chips" aria-label="Story styles"><li>Anime</li><li>Cinematic</li><li>3D / Pixar</li><li>Comic</li><li>Sketch</li></ul>
       <p class="portal-script">Same moments. New worlds.</p>
       <button type="button" id="enterBtn" class="portal-action">Enter StoryEngine <span aria-hidden="true">→</span></button>
+    </div>
+    <div class="feature-rails" aria-label="What you can make">
+      <ul class="feature-rail">
+        <li><strong>Image to Story</strong><span>Turn a single image into a visual story.</span></li>
+        <li><strong>Story Templates</strong><span>Jumpstart with ready-made stories.</span></li>
+        <li><strong>AI Characters</strong><span>Create or use characters.</span></li>
+      </ul>
+      <ul class="feature-rail">
+        <li><strong>Voice + Dialog</strong><span>Add voices and conversations.</span></li>
+        <li><strong>Scenes &amp; Comics</strong><span>Build multiple scenes and panels.</span></li>
+        <li><strong>Edit &amp; Remix</strong><span>Change styles, reimagine, or extend.</span></li>
+        <li><strong>Styles &amp; Worlds</strong><span>Anime, horror, cinema, cartoon, realistic &amp; more.</span></li>
+      </ul>
     </div>
   </section>
 
@@ -213,13 +231,14 @@
     <div class="guest-art" aria-hidden="true"></div>
     <div class="login-shade" aria-hidden="true"></div>
     <header class="login-brand">
+      <svg class="se-logo" viewBox="0 0 120 92" role="img" aria-label="StoryEngine neon open book with crown"><defs><linearGradient id="seLogoGradLogin" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff6fd8"/><stop offset=".52" stop-color="#9d7cff"/><stop offset="1" stop-color="#4fb8ff"/></linearGradient></defs><path class="se-logo-crown" d="M42 22 L50 8 L60 19 L70 8 L78 22 L74 30 H46 Z"/><path class="se-logo-book" d="M60 42 C48 32 30 30 16 36 V76 C30 70 48 72 60 82 C72 72 90 70 104 76 V36 C90 30 72 32 60 42 Z"/><path class="se-logo-spine" d="M60 42 V82"/></svg>
       <span class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></span>
-      <p>Ready to tell a story?</p>
+      <p>Turn ideas into visual stories. <span aria-hidden="true">♡</span></p>
     </header>
     <div class="login-glass">
-      <p class="login-eyebrow">✧ Welcome back</p>
+      <p class="login-eyebrow">Welcome to</p>
       <h1 id="loginTitle">Your stories are waiting.</h1>
-      <p class="login-description">Sign in to enter your creative studio.</p>
+      <p class="login-description">Sign in to enter your creative studio. Ready to tell a story?</p>
       <form id="loginForm" autocomplete="off">
         <label for="loginAccessKey">Account access key</label>
         <div class="login-input-wrap">

@@ -15,6 +15,11 @@ test('storybook entrance displays five visibly distinct genres and approved slog
   await expect(portal.locator('.storybook-open')).toBeVisible();
   await expect(page.locator('#creatorShell')).toBeHidden();
   await expect(page.locator('#guestLogin')).toBeHidden();
+  await expect(portal.locator('.se-logo')).toBeVisible();
+  await expect(portal).toContainText('Turn ideas into visual stories.');
+  await expect(portal.locator('.style-chips li')).toHaveText(['Anime','Cinematic','3D / Pixar','Comic','Sketch']);
+  await expect(portal.locator('.feature-rail li')).toHaveCount(7);
+  await page.screenshot({path:'test-results/storybook-portal-brand.png', fullPage:true});
 });
 
 for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
