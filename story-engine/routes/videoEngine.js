@@ -450,7 +450,7 @@ export default function videoEngineRoutes(router, db) {
     } catch (error) { json(res, 500, { error: error.message }); }
   });
 
-  router.delete('/api/video-engine/exports/:export_id', (req, res) => {
+  router.post('/api/video-engine/exports/:export_id/delete', (req, res) => {
     try {
       const item = getStoryVideoExport(db, req.params.export_id);
       if (!item) return json(res, 404, { error: 'Video export not found.' });
