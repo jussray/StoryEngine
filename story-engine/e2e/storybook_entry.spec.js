@@ -6,16 +6,11 @@ test('storybook entrance displays five visibly distinct genres and approved slog
   await expect(portal).toBeVisible();
   await expect(page.getByRole('heading',{name:'StoryEngine'}).first()).toBeVisible();
   await expect(portal).toContainText('Ready to tell a story?');
-  const panels = portal.locator('.storybook-panel');
-  await expect(panels).toHaveCount(5);
-  await expect(panels.locator('figcaption')).toHaveText(['Anime','Horror','Real Life','Cartoon','Comic']);
-  await expect.poll(() => panels.locator('img').evaluateAll(
-    images => images.every(img => img.complete && img.naturalWidth > 0)
-  )).toBe(true);
-  await expect(portal.locator('.storybook-open')).toBeVisible();
+  const art = portal.locator('img.storybook-reference');
+  await expect(art).toBeVisible();
+  await expect.poll(() => art.evaluate(img => img.complete && img.naturalWidth === 1536)).toBe(true);
   await expect(page.locator('#creatorShell')).toBeHidden();
   await expect(page.locator('#guestLogin')).toBeHidden();
-  await expect(portal.locator('.se-logo')).toBeVisible();
   await expect(portal).toContainText('Turn ideas into visual stories.');
   await expect(portal.locator('.style-chips li')).toHaveText(['Anime','Cinematic','3D / Pixar','Comic','Sketch']);
   await expect(portal.locator('.feature-rail li')).toHaveCount(7);
@@ -30,6 +25,14 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     await page.locator('#enterBtn').click();
     await expect(page.locator('#guestLogin')).toBeVisible();
     await expect(page.locator('#creatorShell')).toBeHidden();
+    const art = page.locator('.login-reference-stage img');
+    await expect.poll(() => art.evaluate(img => img.complete && img.naturalWidth === 1024)).toBe(true);
+    const [frame, card] = await Promise.all([
+      page.locator('.login-reference-stage').boundingBox(),
+      page.locator('.login-glass').boundingBox(),
+    ]);
+    expect(frame.height / frame.width).toBeCloseTo(790 / 1024, 2);
+    expect(card.y).toBeGreaterThanOrEqual(frame.y + frame.height - 2);
     await expect(page.locator('#loginAccessKey')).toBeVisible();
     await expect(page.locator('#loginBtn')).toBeVisible();
     const overflow = await page.evaluate(
@@ -42,7 +45,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
 test('storybook respects reduced motion', async ({page}) => {
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.goto('/front_door.html');
-  const animation = await page.locator('.storybook-turning-page').evaluate(
+  const animation = await page.locator('.se-logo').first().evaluate(
     el => getComputedStyle(el).animationName
   );
   expect(animation).toBe('none');
