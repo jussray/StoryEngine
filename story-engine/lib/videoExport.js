@@ -6,6 +6,7 @@ import {
   copyFileSync,
   createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -33,6 +34,7 @@ let toolingAvailable = null;
 let narrationCache = { at: 0, key: '', value: null };
 const NARRATION_CACHE_MS = 60_000;
 const RENDERING_STALE_MS = 5 * 60 * 1000;
+const EXPORT_ID_PATTERN = /^video_export_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function safeJson(value, fallback = {}) {
   try { return JSON.parse(value || ''); } catch { return fallback; }
@@ -403,13 +405,24 @@ function guardedOutputPath(outputPath) {
   return resolved;
 }
 
+function completedExportPath(row) {
+  if (row?.status !== 'complete' || !EXPORT_ID_PATTERN.test(row.export_id ?? '') || !row.output_path) return null;
+  const path = join(outputDirectory(), `${row.export_id}.mp4`);
+  if (resolve(row.output_path) !== path) return null;
+  try {
+    const info = lstatSync(path);
+    return info.isFile() && info.size > 0 && info.size === Number(row.byte_size) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getStoryVideoExportFile(db, exportId) {
   ensureVideoExportSchema(db);
   const row = db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(exportId);
-  if (!row || row.status !== 'complete') return null;
-  const resolved = guardedOutputPath(row.output_path);
-  if (!resolved || !existsSync(resolved)) return null;
-  return { path: resolved, filename: basename(resolved), export: hydrate(row) };
+  const path = completedExportPath(row);
+  if (!path) return null;
+  return { path, filename: basename(path), export: hydrate(row) };
 }
 
 export function deleteStoryVideoExport(db, exportId) {
@@ -444,7 +457,7 @@ async function waitForExistingExport(db, jobId, fingerprint, signal, progress) {
     abortCheck(signal);
     await new Promise(resolveWait => setTimeout(resolveWait, 500));
     const row = db.prepare('SELECT * FROM story_video_exports WHERE job_id=? AND fingerprint=?').get(jobId, fingerprint);
-    if (row?.status === 'complete' && guardedOutputPath(row.output_path) && existsSync(guardedOutputPath(row.output_path))) {
+    if (completedExportPath(row)) {
       progress?.('complete', 1, 1);
       return hydrate(row, true);
     }
@@ -493,13 +506,14 @@ async function renderExportInternal(db, jobId, input = {}) {
   const tts=detectNarration();
   const fingerprint = exportFingerprint(job, options, tts);
   const existing = db.prepare('SELECT * FROM story_video_exports WHERE job_id=? AND fingerprint=?').get(jobId, fingerprint);
-  if (existing?.status === 'complete' && guardedOutputPath(existing.output_path) && existsSync(guardedOutputPath(existing.output_path))) {
+  if (completedExportPath(existing)) {
     return hydrate(existing, true);
   }
 
   assertOpenSourceMediaToolingAvailable();
   const scenes = normalizedScenes(job.blueprint, options.scene_count, options.duration_seconds);
   const exportId = existing?.export_id || `video_export_${randomUUID()}`;
+  if (!EXPORT_ID_PATTERN.test(exportId)) throw new Error('Invalid stored video export ID.');
   const now = Date.now();
   // Atomic cross-process claim: only one caller flips the row to rendering.
   // A rendering row older than the stale window may be reclaimed (crashed owner).

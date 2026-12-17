@@ -83,6 +83,13 @@ test('validated zero-provider job exports one deterministic 30-second MP4, verif
     const eventPayload = JSON.parse(exportEvents[0].payload);
     assert.equal(eventPayload.provider_cost_usd, 0);
     assert.equal(eventPayload.media_verified, true);
+
+    writeFileSync(file.path, bytes.subarray(0, 16));
+    assert.equal(getStoryVideoExportFile(db, first.export_id), null);
+    const repaired = await renderStoryVideoExport(db, job.job_id);
+    assert.equal(repaired.reused, false);
+    assert.equal(repaired.export_id, first.export_id);
+    assert.equal(readFileSync(getStoryVideoExportFile(db, first.export_id).path).length, repaired.byte_size);
   } finally {
     if (previousOutput === undefined) delete process.env.L99_VIDEO_OUTPUT_DIR;
     else process.env.L99_VIDEO_OUTPUT_DIR = previousOutput;
