@@ -23,7 +23,7 @@ body {
     radial-gradient(1100px 620px at 12% -10%, rgba(255, 111, 216, .20), transparent 60%),
     radial-gradient(1000px 700px at 88% -6%, rgba(79, 184, 255, .18), transparent 60%),
     radial-gradient(900px 900px at 50% 115%, rgba(125, 107, 255, .22), transparent 62%),
-    linear-gradient(180deg, #120a2e 0%, var(--se-night) 55%, #07040f 100%) fixed;
+    linear-gradient(180deg, #120a2e 0%, var(--se-night) 55%, #07040f 100%);
   color: var(--se-ink);
 }
 ::selection { background: rgba(192, 92, 255, .55); color: #fff; }
@@ -43,8 +43,6 @@ section, article, aside, dialog, .modal, .sheet, table {
 .metric-card, .story-card, .chapter-card, .scene-card, .template-card,
 dialog, .modal, .sheet {
   background: var(--se-glass);
-  -webkit-backdrop-filter: blur(18px) saturate(1.35);
-  backdrop-filter: blur(18px) saturate(1.35);
   border: 1px solid var(--se-glass-border);
   border-radius: 20px;
   box-shadow: 0 18px 48px rgba(4, 2, 18, .45), inset 0 1px 0 rgba(255, 255, 255, .10);
@@ -73,7 +71,6 @@ button.primary, .btn-primary, .primary-button, button[type="submit"] {
 input, textarea, select {
   background: rgba(16, 10, 38, .55); color: var(--se-ink);
   border: 1px solid var(--se-glass-border); border-radius: 14px;
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   transition: border-color .25s var(--se-ease), box-shadow .25s var(--se-ease);
 }
 input:focus, textarea:focus, select:focus {
