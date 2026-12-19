@@ -8,7 +8,7 @@
   <meta name="storyengine-manual-auth" content="true" />
   <link rel="stylesheet" href="/brand.css" />
   <link rel="stylesheet" href="/front-door-cinematic.css" />
-  <link rel="stylesheet" href="/storybook-entry.css" />
+  <link rel="stylesheet" href="/storybook-entry.css?v=945fbebb686c035a" />
   <script src="/l99_auth.js"></script>
   <script src="/intent_router.js"></script>
   <style>
@@ -178,9 +178,10 @@
     #frontView .medium-strip li { padding: 8px 4px; border: 1px solid var(--line); border-radius: 10px; text-align: center; font-size: 12px; overflow-wrap: anywhere; }
   </style>
   <link rel="stylesheet" href="/brand-glass.css" />
+  <link rel="stylesheet" href="/storybook-live-glass.css?v=ad03fe4b81c3e29c" />
 </head>
 <body>
-  <section id="guestPortal" class="guest-stage portal-stage" aria-labelledby="portalTitle">
+  <section id="guestPortal" data-storybook-scroll class="guest-stage portal-stage" aria-labelledby="portalTitle">
     <div class="guest-art" aria-hidden="true"></div>
     <div class="portal-shade" aria-hidden="true"></div>
     <aside class="sticky-note sticky-note--left" aria-hidden="true">Same<br />Moments<br />New<br />Worlds <span>♡</span></aside>
@@ -215,7 +216,7 @@
     </div>
   </section>
 
-  <section id="guestLogin" class="guest-stage login-stage hidden" aria-labelledby="loginTitle">
+  <section id="guestLogin" data-storybook-scroll class="guest-stage login-stage hidden" aria-labelledby="loginTitle">
     <div class="login-reference-stage" aria-hidden="true">
       <img src="/assets/front-door/creator-desk-reference.jpg" alt="" width="1024" height="1536" decoding="async" />
     </div>
@@ -227,7 +228,7 @@
     </header>
     <div class="login-glass">
       <p class="login-eyebrow">Welcome to</p>
-      <h1 id="loginTitle">Your stories are waiting.</h1>
+      <h1 id="loginTitle" class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></h1>
       <p class="login-description">Sign in to enter your creative studio. Ready to tell a story?</p>
       <form id="emailLoginForm" class="hidden" method="post" action="/api/auth/public-account/login">
         <label for="loginEmail">Email address</label>

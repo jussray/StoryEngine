@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {createPublicSignupHandlers} from '../lib/publicAccountSignup.js';
 
 // Approved static artwork stays outside public/; embed only this exact source as an image.
@@ -64,9 +65,14 @@ test('reference artwork is separate from the live forms', () => {
   assert.ok(html.indexOf('storybook-reference.jpg') < html.indexOf('id="enterBtn"'));
   assert.ok(html.indexOf('creator-desk-reference.jpg') > html.indexOf('id="guestLogin"'));
   assert.ok(html.indexOf('creator-desk-reference.jpg') < html.indexOf('id="emailLoginForm"'));
-  assert.ok(css.includes('aspect-ratio: 1024 / 790'));
-  for (const filename of ['storybook-reference.jpg', 'creator-desk-reference.jpg']) {
-    assert.equal(existsSync(new URL('../public/assets/front-door/' + filename, import.meta.url)), true);
+  assert.ok(css.includes('aspect-ratio: 1024 / 820'));
+  const expectedArtwork = {
+    'storybook-reference.jpg': '25592061f3ec0647831916e36272683c3f4273b8105a522ba8c089aca6892a3c',
+    'creator-desk-reference.jpg': '996ecbbf5431ca972a2bbe3cea482aefbb858f07ae685f67e625447f59338816',
+  };
+  for (const [filename, sha] of Object.entries(expectedArtwork)) {
+    const reference = readFileSync(new URL('../public/assets/front-door/' + filename, import.meta.url));
+    assert.equal(createHash('sha256').update(reference).digest('hex'), sha, filename);
   }
 });
 

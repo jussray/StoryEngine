@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 const html = readFileSync(new URL('../public/front_door.html', import.meta.url), 'utf8');
@@ -69,4 +70,25 @@ test('format directory is inside the authenticated creator view and matches avai
   const choices = [...html.matchAll(/data-value="(book|movie|series|song|game|comic|podcast)"/g)].map(m => m[1]);
   assert.deepEqual(listed, choices);
   assert.equal(listed.length, 7);
+});
+
+test('public HTML pins the storybook stylesheet to its current bytes', () => {
+  const bytes = readFileSync(new URL('../public/storybook-entry.css', import.meta.url));
+  const fingerprint = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  assert.ok(html.includes(`href="/storybook-entry.css?v=${fingerprint}"`));
+});
+
+test('the fingerprinted glass stylesheet is opt-in only for working creator pages', () => {
+  const sources = ['front_door', 'studio', 'story_architect', 'chapter_builder', 'story_engine', 'video_studio'].sort();
+  const root = new URL('../public/', import.meta.url);
+  const glass = readFileSync(new URL('storybook-live-glass.css', root));
+  const hash = createHash('sha256').update(glass).digest('hex').slice(0, 16);
+  const enabled = readdirSync(root).filter(name => name.endsWith('.html')).filter(name => {
+    const source = readFileSync(new URL(name, root), 'utf8');
+    if (!source.includes('/storybook-live-glass.css')) return false;
+    assert.ok(source.includes(`href="/storybook-live-glass.css?v=${hash}"`), name);
+    assert.match(source, /data-storybook-scroll/);
+    return true;
+  }).map(name => name.slice(0, -5)).sort();
+  assert.deepEqual(enabled, sources);
 });
