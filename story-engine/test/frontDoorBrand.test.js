@@ -18,13 +18,12 @@ test('public front door has only the immersive portal and real sign-in, no tools
   assert.doesNotMatch(html, /data-quick-medium=/);
   assert.doesNotMatch(html, /feature-tile/);
   assert.doesNotMatch(html, /Continue with Google|Continue with Apple/);
-  // Reference blueprint 2026-12-17 elements, auth truth preserved above.
-  assert.match(html, /class="se-logo"/);
-  assert.match(html, /Turn ideas into visual stories\./);
-  assert.match(html, /Same<br \/>Moments/);
-  assert.match(html, /Your ideas\.<br \/>Your style\./);
-  for (const chip of ['Anime','Cinematic','3D / Pixar','Comic','Sketch']) assert.match(html, new RegExp(chip.replace('/','\\/')));
-  for (const f of ['Image to Story','Story Templates','AI Characters','Voice + Dialog','Scenes &amp; Comics','Edit &amp; Remix','Styles &amp; Worlds']) assert.ok(html.includes(f), f);
+  const portal = html.slice(html.indexOf('id="guestPortal"'), html.indexOf('id="guestLogin"'));
+  assert.match(portal, /storybook-reference\.jpg/);
+  assert.match(portal, /id="enterBtn"[^>]*href="\?view=login"[^>]*aria-label="Enter StoryEngine"/);
+  assert.equal((portal.match(/<(?:a|button)\b/g) || []).length, 1);
+  assert.doesNotMatch(portal, /portal-entry|sticky-note|feature-rails|style-chips/);
+
 });
 
 test('creator workflow remains present behind the authenticated screen', () => {

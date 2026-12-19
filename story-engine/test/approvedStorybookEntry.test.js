@@ -46,7 +46,7 @@ test('storybook signup theme keeps canonical guarded account form and privacy he
 test('visual guest entry leaves existing authentication code and signup gate in place', () => {
   const html = readFileSync(new URL('../public/front_door.html', import.meta.url),'utf8');
   const css = readFileSync(new URL('../public/storybook-entry.css', import.meta.url),'utf8');
-  assert.match(html,/Ready to tell a story\?/);
+  assert.match(html, /href="\?view=login"/);
   assert.doesNotMatch(html,/loginAccessKey|Account access key|signInWithAccessKey/);
   assert.match(html,/id="emailLoginForm"/);
   assert.match(html,/<!-- PUBLIC_ACCOUNT_SIGNUP -->/);
@@ -55,8 +55,7 @@ test('visual guest entry leaves existing authentication code and signup gate in 
   assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);
   assert.match(html,/class="se-logo"/);
   assert.match(html,/Turn ideas into visual stories\./);
-  assert.match(css,/\.sticky-note/);
-  assert.match(css,/\.feature-rails/);
+  assert.match(css,/\.storybook-wordmark-link:focus-visible/);
 });
 
 test('reference artwork is separate from the live forms', () => {

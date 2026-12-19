@@ -1,20 +1,19 @@
 import {test, expect} from '@playwright/test';
 import { establishBrowserSession } from './session.js';
 
-test('storybook entrance displays five visibly distinct genres and approved slogan', async ({page}) => {
+test('storybook entrance displays only approved art and linked wordmark', async ({page}) => {
   await page.goto('/front_door.html');
   const portal = page.locator('#guestPortal');
   await expect(portal).toBeVisible();
   await expect(page.getByRole('heading',{name:'StoryEngine'}).first()).toBeVisible();
-  await expect(portal).toContainText('Ready to tell a story?');
   const art = portal.locator('img.storybook-reference');
   await expect(art).toBeVisible();
   await expect.poll(() => art.evaluate(img => img.complete && img.naturalWidth === 1536)).toBe(true);
   await expect(page.locator('#creatorShell')).toBeHidden();
   await expect(page.locator('#guestLogin')).toBeHidden();
-  await expect(portal).toContainText('Turn ideas into visual stories.');
-  await expect(portal.locator('.style-chips li')).toHaveText(['Anime','Cinematic','3D / Pixar','Comic','Sketch']);
-  await expect(portal.locator('.feature-rail li')).toHaveCount(7);
+  await expect(portal.locator(':is(a,button,input,select)')).toHaveCount(1);
+  await expect(portal.getByRole('link', { name: 'Enter StoryEngine' })).toHaveAttribute('href', '?view=login');
+  await expect(portal.locator('.style-chips,.feature-rails,.portal-entry')).toHaveCount(0);
   await page.screenshot({path:'test-results/storybook-portal-brand.png', fullPage:true});
 });
 
@@ -60,27 +59,29 @@ test('storybook respects reduced motion', async ({page}) => {
 
 test('public signup is not invented by the visual redesign', async ({page}) => {
   await page.goto('/front_door.html');
-  await expect(page.getByRole('link',{name:'Create an account with email'})).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'Sign Up',exact:true})).toHaveCount(0);
   await expect(page.locator('#creatorShell')).toBeHidden();
 });
 
 for (const viewport of [{width: 1440, height: 900}, {width: 390, height: 844}]) {
-  test('storybook title sits BELOW its emerging story panels at '+viewport.width+'px', async ({page}, testInfo) => {
+  test('artwork wordmark is the only entrance at '+viewport.width+'px', async ({page}, testInfo) => {
     await page.setViewportSize(viewport);
-    await page.goto('/front_door.html');
-    const [panels, title, enter] = await Promise.all([
-      page.locator('#guestPortal .storybook-stage').boundingBox(),
-      page.locator('#guestPortal .portal-brand').boundingBox(),
-      page.locator('#guestPortal .portal-entry').boundingBox()
-    ]);
-    expect(panels).not.toBeNull();
-    expect(title).not.toBeNull();
-    expect(enter).not.toBeNull();
-    expect(title.y).toBeGreaterThanOrEqual(panels.y + panels.height - 3);
-    expect(enter.y).toBeGreaterThanOrEqual(title.y + title.height - 3);
-    await expect(page.getByRole('heading', {name:'StoryEngine'})).toHaveCSS('clip-path', 'inset(50%)');
+    await page.goto('/');
+    const image = page.locator('#guestPortal .storybook-reference');
+    const link = page.getByRole('link', { name: 'Enter StoryEngine' });
+    const [art, hit] = await Promise.all([image.boundingBox(), link.boundingBox()]);
+    expect(art).not.toBeNull();
+    expect(hit).not.toBeNull();
+    expect(hit.y - art.y).toBeGreaterThan(art.height * 0.60);
+    expect(hit.y + hit.height).toBeLessThanOrEqual(art.y + art.height);
+    expect(hit.height).toBeGreaterThanOrEqual(44);
+    await expect(image).toBeInViewport({ratio:1});
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1)).toBe(true);
     await page.screenshot({path:testInfo.outputPath('portal.png'), animations:'disabled'});
-    await page.locator('#enterBtn').click();
+    await link.focus();
+    await expect(link).toBeFocused();
+    await link.press('Enter');
+    await expect(page).toHaveURL(/view=login/);
     await expect(page.locator('#guestLogin .login-brand')).toHaveCSS('clip-path', 'inset(50%)');
     await expect(page.getByRole('heading', {name:'StoryEngine'})).toBeInViewport();
     await expect.poll(() => page.locator('.login-reference-stage img').evaluate(img => img.complete && img.naturalWidth === 1024)).toBe(true);

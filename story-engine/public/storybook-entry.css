@@ -240,3 +240,61 @@
 }
 #guestLogin #emailLoginForm { text-align: start; }
 #guestLogin #accountUnavailable:focus-visible { outline: 2px solid #9de8ff; outline-offset: 4px; }
+
+/* Guests see the approved poster only. The printed wordmark is the front-door link. */
+#guestPortal.portal-stage:not(.hidden) {
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+  padding: 0;
+  background: #100923;
+}
+#guestPortal .storybook-stage {
+  width: min(100%, 177.7778svh);
+  margin: 0;
+}
+#guestPortal .portal-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+#enterBtn.storybook-wordmark-link {
+  position: absolute;
+  left: 19%;
+  right: 19%;
+  top: 66%;
+  height: max(44px, 20%);
+  display: block;
+  border-radius: 12px;
+}
+#enterBtn.storybook-wordmark-link:focus-visible { outline: 3px solid #9de8ff; outline-offset: 2px; }
+#guestLogin .signup-action {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  margin-top: 8px;
+  padding-inline: 20px;
+  border: 1px solid #dda6ef88;
+  border-radius: 999px;
+  background: #3d245a88;
+  color: #fff0fc;
+}
+@media (max-aspect-ratio: 4 / 5) {
+  #guestPortal.portal-stage:not(.hidden) { isolation: isolate; }
+  #guestPortal.portal-stage:not(.hidden)::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+      linear-gradient(180deg, #100923c4, #10092388 50%, #100923d9),
+      url('/assets/front-door/storybook-reference.jpg') center / cover no-repeat;
+    filter: blur(25px);
+    pointer-events: none;
+  }
+}

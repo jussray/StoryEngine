@@ -193,7 +193,7 @@ function serveStatic(filePath, ext, res, { accountPreview = false, accountPublic
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Security-Policy', DOCUMENT_CSP);
     const html = readFileSync(filePath, 'utf8');
-    const withSignup = accountSignup ? html.replace('<!-- PUBLIC_ACCOUNT_SIGNUP -->', '<p><a href="/signup">Create an account with email</a></p>') : html;
+    const withSignup = accountSignup ? html.replace('<!-- PUBLIC_ACCOUNT_SIGNUP -->', '<p><a class="signup-action" href="/signup">Sign Up</a></p>') : html;
     const injected = withSignup.includes('/l99_auth.js')
       ? withSignup
       : withSignup.replace('</head>', '  <script src="/l99_auth.js"></script>\n</head>');
