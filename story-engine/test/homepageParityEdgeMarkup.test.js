@@ -22,9 +22,14 @@ test('a changed bridge attribute is not silently accepted', () => {
   const altered = bridge.replace('data-packs="c2pa,mcp-server-client"', 'data-packs="unknown"');
   assert.equal(normalizeKnownHomepageEdgeMarkup(edge(altered)), edge(altered));
 });
-test('repeated metadata and unexpected page changes remain visible', () => {
+test('duplicate search metadata remains visible while the exact unique bridge is normalized', () => {
   const duplicated = edge(bridge).replace(metadata, metadata + metadata);
-  assert.equal(normalizeKnownHomepageEdgeMarkup(duplicated), duplicated);
+  const normalized = normalizeKnownHomepageEdgeMarkup(duplicated);
+  assert.equal(normalized, edge('').replace(marker, metadata + metadata + marker));
+  assert.ok(normalized.includes(metadata + metadata));
+  assert.equal(normalized.includes(bridge), false);
+});
+test('unexpected page changes remain visible after known bridge normalization', () => {
   const changedBody = edge(bridge).replace('Stories remain intact','Stories tampered');
   assert.notEqual(normalizeKnownHomepageEdgeMarkup(changedBody), origin);
 });
