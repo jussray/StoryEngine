@@ -8,7 +8,7 @@
   <meta name="storyengine-manual-auth" content="true" />
   <link rel="stylesheet" href="/brand.css" />
   <link rel="stylesheet" href="/front-door-cinematic.css" />
-  <link rel="stylesheet" href="/storybook-entry.css?v=945fbebb686c035a" />
+  <link rel="stylesheet" href="/storybook-entry.css?v=4f9940f0d171a551" />
   <script src="/l99_auth.js"></script>
   <script src="/intent_router.js"></script>
   <style>
@@ -182,37 +182,10 @@
 </head>
 <body>
   <section id="guestPortal" data-storybook-scroll class="guest-stage portal-stage" aria-labelledby="portalTitle">
-    <div class="guest-art" aria-hidden="true"></div>
-    <div class="portal-shade" aria-hidden="true"></div>
-    <aside class="sticky-note sticky-note--left" aria-hidden="true">Same<br />Moments<br />New<br />Worlds <span>♡</span></aside>
-    <aside class="sticky-note sticky-note--right" aria-hidden="true">Your ideas.<br />Your style.<br />Your story.<br />Your Worlds. <span>♡</span></aside>
-    <aside class="sticky-note sticky-note--genres" aria-hidden="true">Different<br />Genres<br />Different<br />Styles<br />All Inside<br />Your Story <span>♡</span></aside>
-    <div class="portal-brand" aria-label="StoryEngine">
-      <svg class="se-logo" viewBox="0 0 120 92" role="img" aria-label="StoryEngine neon open book with crown"><defs><linearGradient id="seLogoGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff6fd8"/><stop offset=".52" stop-color="#9d7cff"/><stop offset="1" stop-color="#4fb8ff"/></linearGradient></defs><path class="se-logo-crown" d="M42 22 L50 8 L60 19 L70 8 L78 22 L74 30 H46 Z"/><path class="se-logo-book" d="M60 42 C48 32 30 30 16 36 V76 C30 70 48 72 60 82 C72 72 90 70 104 76 V36 C90 30 72 32 60 42 Z"/><path class="se-logo-spine" d="M60 42 V82"/></svg>
-      <h1 id="portalTitle" class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></h1>
-      <p class="portal-tagline">Turn ideas into visual stories. <span aria-hidden="true">♡</span></p>
-      <p class="portal-slogan">Ready to tell a story?</p>
-    </div>
+    <h1 id="portalTitle" class="portal-sr-only">StoryEngine</h1>
     <div class="storybook-stage">
-      <img class="storybook-reference" src="/assets/front-door/storybook-reference.jpg" alt="A glowing open book with anime, horror, cinematic, cartoon and comic worlds rising from its pages." width="1536" height="864" fetchpriority="high" />
-    </div>
-    <div class="portal-entry">
-      <ul class="style-chips" aria-label="Story styles"><li>Anime</li><li>Cinematic</li><li>3D / Pixar</li><li>Comic</li><li>Sketch</li></ul>
-      <p class="portal-script">Same moments. New worlds.</p>
-      <button type="button" id="enterBtn" class="portal-action">Enter StoryEngine <span aria-hidden="true">→</span></button>
-    </div>
-    <div class="feature-rails" aria-label="What you can make">
-      <ul class="feature-rail">
-        <li><strong>Image to Story</strong><span>Turn a single image into a visual story.</span></li>
-        <li><strong>Story Templates</strong><span>Jumpstart with ready-made stories.</span></li>
-        <li><strong>AI Characters</strong><span>Create or use characters.</span></li>
-      </ul>
-      <ul class="feature-rail">
-        <li><strong>Voice + Dialog</strong><span>Add voices and conversations.</span></li>
-        <li><strong>Scenes &amp; Comics</strong><span>Build multiple scenes and panels.</span></li>
-        <li><strong>Edit &amp; Remix</strong><span>Change styles, reimagine, or extend.</span></li>
-        <li><strong>Styles &amp; Worlds</strong><span>Anime, horror, cinema, cartoon, realistic &amp; more.</span></li>
-      </ul>
+      <img class="storybook-reference" src="/assets/front-door/storybook-reference.jpg" alt="A glowing open book with illustrated story worlds rising from its pages. Turn ideas into visual stories." width="1536" height="864" fetchpriority="high" />
+      <a id="enterBtn" class="storybook-wordmark-link" href="?view=login" aria-label="Enter StoryEngine"></a>
     </div>
   </section>
 
@@ -235,7 +208,7 @@
         <div class="login-input-wrap"><input id="loginEmail" name="email" type="email" autocomplete="username" maxlength="254" required /></div>
         <label for="loginPassword">Password</label>
         <div class="login-input-wrap"><input id="loginPassword" name="password" type="password" autocomplete="current-password" required /></div>
-        <button class="login-submit" id="emailLoginBtn" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        <button class="login-submit" id="emailLoginBtn" type="submit">Log In <span aria-hidden="true">→</span></button>
         <p class="login-message" id="emailLoginMessage" role="alert" aria-live="polite"></p>
       </form>
       <!-- PUBLIC_ACCOUNT_SIGNUP -->
@@ -584,8 +557,11 @@
       return Boolean(session?.authenticated && creatorRoles.has(session.session?.role));
     }
 
-    document.getElementById('enterBtn').addEventListener('click', showLogin);
-    document.getElementById('backToPortal').addEventListener('click', showPortal);
+    document.getElementById('backToPortal').addEventListener('click', () => {
+      const entrance = new URL(window.location.href);
+      entrance.searchParams.delete('view');
+      window.location.assign(entrance);
+    });
     emailForm.addEventListener('submit', async event => {
       event.preventDefault();
       if (!accountPreview || emailBtn.disabled || !emailForm.reportValidity()) return;
