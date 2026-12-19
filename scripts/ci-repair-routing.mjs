@@ -33,7 +33,7 @@ export function routeFailure({ trigger, run, main, payload }) {
     Number.isSafeInteger(r?.id) && r.id > 0 && r.repository?.full_name === repo &&
     r.head_repository?.full_name === repo && r.head_branch === "main" &&
     r.path === run.path && r.event === flow.event && r.status === "completed" &&
-    r.conclusion === "failure" && r.head_sha === main && /^[a-f0-9]{40}$/.test(r.head_sha) &&
+    ["failure", "skipped"].includes(r.conclusion) && r.head_sha === main && /^[a-f0-9]{40}$/.test(r.head_sha) &&
     Number.isSafeInteger(r.run_attempt) && r.run_attempt > 0 && r.run_attempt === run.run_attempt
   ) || trigger.id !== run.id) {
     return decision("stale_or_unbound", "none", "Do not use stale or unbound evidence to repair current main.");
@@ -44,6 +44,16 @@ export function routeFailure({ trigger, run, main, payload }) {
     new Set(jobs.map((job) => job?.name)).size !== jobs.length ||
     !jobs.every((job) => flow.jobs.has(job?.name) && job.status === "completed" &&
       job.run_id === run.id && job.run_attempt === run.run_attempt && job.head_sha === main)) return unknown();
+  if (run.conclusion === "skipped") {
+    if (count === 0 || jobs.every((job) => job.conclusion === "skipped")) {
+      return decision(
+        "workflow_skipped",
+        "GitHub Actions operator",
+        "Inspect exact path, branch, and job conditions plus required-check propagation; no source or provider repair is implied.",
+      );
+    }
+    return unknown();
+  }
   if (count === 0) return decision("workflow_no_jobs", "GitHub Actions operator", "Check workflow scheduling; no code failure was observed.");
 
   const failed = jobs.filter((job) => ["failure", "startup_failure", "timed_out", "action_required"].includes(job.conclusion));

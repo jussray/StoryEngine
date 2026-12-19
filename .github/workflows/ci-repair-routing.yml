@@ -34,7 +34,8 @@ jobs:
       github.repository == 'jussray/StoryEngine' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.conclusion == 'failure'
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -62,7 +63,7 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          echo "Failed run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$FAILED_RUN" >> "$GITHUB_STEP_SUMMARY"
+          echo "Observed run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$FAILED_RUN" >> "$GITHUB_STEP_SUMMARY"
           if ! gh api "$repo/actions/runs/$FAILED_RUN" > "$tmp/run" ||
              ! gh api "$repo/actions/runs/$FAILED_RUN/attempts/$FAILED_ATTEMPT/jobs?per_page=100" > "$tmp/jobs"; then
             echo 'UNKNOWN: exact run/job metadata unavailable. No repair or provider action was attempted.' >> "$GITHUB_STEP_SUMMARY"

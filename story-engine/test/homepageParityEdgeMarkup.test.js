@@ -28,3 +28,13 @@ test('repeated metadata and unexpected page changes remain visible', () => {
   const changedBody = edge(bridge).replace('Stories remain intact','Stories tampered');
   assert.notEqual(normalizeKnownHomepageEdgeMarkup(changedBody), origin);
 });
+test('one changed metadata block still permits only the exact pinned bridge normalization', () => {
+  const changed = metadata.replace('Use this search API', 'Use the search API');
+  const altered = origin.replace(marker, changed + bridge + marker);
+  const expected = origin.replace(marker, changed + marker);
+  assert.equal(normalizeKnownHomepageEdgeMarkup(altered), expected);
+});
+test('unexpected page changes remain visible after known bridge normalization', () => {
+  const changedBody = edge(bridge).replace('Stories remain intact','Stories tampered');
+  assert.notEqual(normalizeKnownHomepageEdgeMarkup(changedBody), origin);
+});
