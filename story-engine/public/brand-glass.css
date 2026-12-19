@@ -1,0 +1,92 @@
+/* StoryEngine full /brand glass layer — founder reference blueprint
+ * (2026-12-17): neon open-book world, pink -> violet -> blue gradient,
+ * scrapbook warmth over deep violet night, glass panels, smooth scrolling.
+ * Loaded LAST on every page so the whole product carries one brand.
+ * CSS-first motion; content is never hidden waiting on animation;
+ * prefers-reduced-motion kills every effect below. */
+:root {
+  --se-night: #0a0618;
+  --se-violet: #7d6bff;
+  --se-pink: #ff6fd8;
+  --se-blue: #4fb8ff;
+  --se-glass: rgba(38, 24, 72, 0.42);
+  --se-glass-strong: rgba(48, 30, 92, 0.58);
+  --se-glass-border: rgba(216, 180, 255, 0.28);
+  --se-ink: #f6f1ff;
+  --se-muted: #c9bce8;
+  --se-gradient: linear-gradient(94deg, #ff6fd8 0%, #c05cff 46%, #7d6bff 72%, #4fb8ff 100%);
+  --se-ease: cubic-bezier(.2, .7, .2, 1);
+}
+html { scrollbar-color: var(--se-violet) var(--se-night); }
+body {
+  background:
+    radial-gradient(1100px 620px at 12% -10%, rgba(255, 111, 216, .20), transparent 60%),
+    radial-gradient(1000px 700px at 88% -6%, rgba(79, 184, 255, .18), transparent 60%),
+    radial-gradient(900px 900px at 50% 115%, rgba(125, 107, 255, .22), transparent 62%),
+    linear-gradient(180deg, #120a2e 0%, var(--se-night) 55%, #07040f 100%);
+  color: var(--se-ink);
+}
+::selection { background: rgba(192, 92, 255, .55); color: #fff; }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: var(--se-night); }
+::-webkit-scrollbar-thumb {
+  background: var(--se-gradient); border-radius: 999px;
+  border: 3px solid var(--se-night);
+}
+/* Glass surfaces: every card/panel family across the app pages. */
+.card, .panel, .glass, .workspace-card, .dashboard-card, .stat-card,
+.metric-card, .story-card, .chapter-card, .scene-card, .template-card,
+section, article, aside, dialog, .modal, .sheet, table {
+  border-color: var(--se-glass-border);
+}
+.card, .panel, .glass, .workspace-card, .dashboard-card, .stat-card,
+.metric-card, .story-card, .chapter-card, .scene-card, .template-card,
+dialog, .modal, .sheet {
+  background: var(--se-glass);
+  border: 1px solid var(--se-glass-border);
+  border-radius: 20px;
+  box-shadow: 0 18px 48px rgba(4, 2, 18, .45), inset 0 1px 0 rgba(255, 255, 255, .10);
+  transition: transform .35s var(--se-ease), border-color .35s var(--se-ease),
+    box-shadow .35s var(--se-ease);
+}
+.card:hover, .panel:hover, .workspace-card:hover, .story-card:hover,
+.chapter-card:hover, .scene-card:hover, .template-card:hover {
+  border-color: rgba(255, 111, 216, .55);
+  box-shadow: 0 24px 56px rgba(4, 2, 18, .55), 0 0 0 1px rgba(192, 92, 255, .25),
+    0 0 34px rgba(192, 92, 255, .22);
+}
+h1, h2 { letter-spacing: -0.01em; }
+.eyebrow, .kicker { color: var(--se-pink); }
+a { color: #b9a5ff; transition: color .25s var(--se-ease); }
+a:hover { color: var(--se-pink); }
+button, .btn, .button, [role="button"] {
+  transition: transform .3s var(--se-ease), box-shadow .3s var(--se-ease),
+    filter .3s var(--se-ease);
+}
+button:hover, .btn:hover, .button:hover { filter: brightness(1.08); }
+button.primary, .btn-primary, .primary-button, button[type="submit"] {
+  background: var(--se-gradient); color: #14082e; border: 0; font-weight: 750;
+  box-shadow: 0 10px 30px rgba(192, 92, 255, .38);
+}
+input, textarea, select {
+  background: rgba(16, 10, 38, .55); color: var(--se-ink);
+  border: 1px solid var(--se-glass-border); border-radius: 14px;
+  transition: border-color .25s var(--se-ease), box-shadow .25s var(--se-ease);
+}
+input:focus, textarea:focus, select:focus {
+  outline: none; border-color: var(--se-pink);
+  box-shadow: 0 0 0 3px rgba(255, 111, 216, .28), 0 0 24px rgba(192, 92, 255, .25);
+}
+:focus-visible { outline: 2px solid var(--se-blue); outline-offset: 2px; }
+/* Motion is hover/scroll only: content never waits on animation. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  /* Kill brand motion only. Movie preview (#beats) keeps motion.css's
+     1ms collapse (0.001s) so beat/save feedback state stays truthful;
+     a universal animation:none here computed 0s and broke that contract. */
+  *:not(#beats, #beats *),
+  *:not(#beats, #beats *)::before,
+  *:not(#beats, #beats *)::after {
+    animation: none !important; transition: none !important;
+  }
+}
