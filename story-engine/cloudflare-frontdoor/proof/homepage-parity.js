@@ -38,8 +38,9 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
     if (isBrandLink(suffix)) {
       html = head.slice(0, tagged[0].index) + suffix + html.slice(headEnd);
     }
-  } else if (tagged.length === 0 && uniqueBridge) {
-    // Cloudflare may inject the bridge without the optional search metadata.
+  } else if (uniqueBridge) {
+    // The pinned bridge may arrive with absent or independently changed metadata.
+    // Remove only the exact, unique provider script immediately before the brand link.
     const suffix = head.slice(bridgeIndex + WEB_MCP_BRIDGE.length);
     if (isBrandLink(suffix)) html = head.slice(0, bridgeIndex) + suffix + html.slice(headEnd);
   }
