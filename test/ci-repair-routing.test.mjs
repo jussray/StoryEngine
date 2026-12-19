@@ -27,6 +27,33 @@ test("routes startup failure without treating it as a source defect", () => {
     assert.equal(routeFailure(fixture({ steps })).classification, "runner_startup_failure");
   }
 });
+test("routes skipped workflows to an operator without claiming source or runtime failure", () => {
+  const empty = fixture();
+  empty.run.conclusion = "skipped";
+  empty.trigger.conclusion = "skipped";
+  empty.payload = { jobs: [], total_count: 0 };
+  const noJobs = routeFailure(empty);
+  assert.equal(noJobs.classification, "workflow_skipped");
+  assert.equal(noJobs.owner, "GitHub Actions operator");
+  assert.equal(noJobs.repositoryMutated, false);
+  assert.equal(noJobs.providerMutated, false);
+  assert.equal(noJobs.runtimeVerified, false);
+  assert.equal(noJobs.paymentVerified, false);
+
+  const allSkipped = fixture();
+  allSkipped.run.conclusion = "skipped";
+  allSkipped.trigger.conclusion = "skipped";
+  allSkipped.payload.jobs[0].conclusion = "skipped";
+  allSkipped.payload.jobs[0].steps = [step("Run tests", "skipped")];
+  assert.equal(routeFailure(allSkipped).classification, "workflow_skipped");
+});
+test("fails closed when a skipped workflow has mixed job outcomes", () => {
+  const f = fixture();
+  f.run.conclusion = "skipped";
+  f.trigger.conclusion = "skipped";
+  f.payload.jobs[0].conclusion = "success";
+  assert.equal(routeFailure(f).classification, "unknown_job_metadata");
+});
 test("no jobs is separate from startup failure", () => {
   const f = fixture();
   f.payload = { jobs: [], total_count: 0 };
