@@ -14,6 +14,7 @@ export const SIGNUP_CONFIRM = '/auth/confirm';
 export const SIGNUP_UNAVAILABLE = '/signup/confirmation-unavailable';
 export const SIGNUP_COOKIE = '__Secure-storyengine_signup';
 export const SIGNUP_TTL_SECONDS = 600;
+const SIGN_IN_PAGE = '/?view=login';
 const HANDLE = /^[A-Za-z0-9_-]{43}$/;
 const PROVIDER_CODE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const ACCEPTED = Object.freeze({status: 'check_email'});
@@ -90,7 +91,7 @@ a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #a5f0
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){main{background:#24153d}}
 </style></head>
-<body><main><a href="/">← StoryEngine sign-in</a><p class="storyline">Ready to tell a story?</p><h1>Create your account</h1><p>Confirm your email before signing in. Open the link in the same browser.</p>
+<body><main><a href="${SIGN_IN_PAGE}">← StoryEngine sign-in</a><p class="storyline">Ready to tell a story?</p><h1>Create your account</h1><p>Confirm your email before signing in. Open the link in the same browser.</p>
 <form id="signup" method="post" action="${SIGNUP_START}"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
 <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required>
 <button type="submit">Send confirmation link</button></form><p id="signup-status" role="status" aria-live="polite"></p></main>
@@ -111,7 +112,7 @@ form.addEventListener('submit',async event=>{
 });</script></body></html>`;
 }
 
-const confirmationFailed = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Confirmation unavailable</title></head><body><main><h1>Confirmation unavailable</h1><p>This link may be expired or opened in a different browser. <a href="/signup">Start again</a> or <a href="/">return to sign-in</a>.</p></main></body></html>';
+const confirmationFailed = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Confirmation unavailable</title></head><body><main><h1>Confirmation unavailable</h1><p>This link may be expired or opened in a different browser. <a href="/signup">Start again</a> or <a href="${SIGN_IN_PAGE}">return to sign-in</a>.</p></main></body></html>`;
 
 export function createPublicSignupHandlers({db, env = process.env, fetchImpl = globalThis.fetch,
   clock = Date.now, writeBrowserToken} = {}) {
@@ -191,7 +192,7 @@ export function createPublicSignupHandlers({db, env = process.env, fetchImpl = g
       let result;
       try {result = await confirmPublicAccountSignup({store:store(),browserToken:handle,code:codes[0]}, {env,fetchImpl});}
       catch {result = {confirmed:false};}
-      return redirect(res,result.confirmed ? '/?view=login' : SIGNUP_UNAVAILABLE);
+      return redirect(res,result.confirmed ? SIGN_IN_PAGE : SIGNUP_UNAVAILABLE);
     }
   };
 }
