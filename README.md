@@ -1,5 +1,14 @@
 # StoryEngine / L99
 
+## Current production evidence — 2026-12-20
+
+**Current main:** `b4019e988d19c634b478b0a8b4c6d8882a99b875`.
+
+The [Production Convergence Witness](https://github.com/jussray/StoryEngine/actions/runs/50682530479) passed and observed `https://storyengine.jussco.company` reporting the exact current main SHA. This proves origin identity convergence at the observation time. It is **not** a full production Playwright journey, signed-in workspace proof, persistent multi-user authorization proof, provider execution proof, Stripe/JussPay payment proof, or direct publishing proof.
+
+The code-audit status below remains controlling: CSP tightening, authorization on every workspace read/mutation, immutable exact-head capability evidence and live provider/runtime outcomes remain release blockers. A matching origin SHA does not upgrade those capabilities.
+
+
 > **Copyright © 2024–2026 Juss Ray. All rights reserved.**
 > This is proprietary software. No license to use, copy, modify, distribute,
 > sublicense, or create derivative works is granted. See [LICENSE](LICENSE).
