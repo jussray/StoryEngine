@@ -92,6 +92,18 @@ test('flag enabled on the canonical HTTPS host renders signup without hidden ide
   assert.equal((await f.call('GET',SIGNUP_PAGE,{headers:{...host,host:'other.example.test'}})).status,404);
 });
 
+test('signup and confirmation-error links return directly to the real sign-in stage',async t=>{
+  const f=fixture(t);
+  const page=await f.call('GET',SIGNUP_PAGE);
+  const failed=await f.call('GET',SIGNUP_UNAVAILABLE);
+  assert.equal(page.status,200);
+  assert.match(page.body,/<a href="\/\?view=login">[^<]*StoryEngine sign-in<\/a>/);
+  assert.equal(failed.status,400);
+  assert.match(failed.body,/<a href="\/\?view=login">return to sign-in<\/a>/);
+  assert.match(failed.body,/<a href="\/signup">Start again<\/a>/);
+  assert.deepEqual(f.calls,[]);
+});
+
 test('signup refuses cross-origin, non-JSON, credentialed, and caller-role bodies before provider use',async t=>{
   const f=fixture(t);
   for(const options of [{origin:'https://other.example.test'},{'sec-fetch-site':'cross-site'},{'content-type':'text/plain'},{authorization:'Bearer fixture'}])
