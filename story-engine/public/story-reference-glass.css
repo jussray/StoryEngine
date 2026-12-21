@@ -111,12 +111,45 @@ body[data-story-ref]:not(:has(#guestPortal)) :is(input,textarea,select):not([typ
   #guestLogin .login-glass,body[data-story-ref]:not(:has(#guestPortal)) > header {background:#27182f}
 }
 
-/* First screen plays Ray's uploaded 4.5s film once. Use the poster for reduced motion. */
-#guestPortal .storybook-motion {
-  position:absolute; inset:0; width:100%; height:100%; object-fit:contain; z-index:1;
-  pointer-events:none; clip-path:inset(0 0 4.5% 0);
+/* Keep every frame of the original 818×512 clip visible. Extend the scene into
+   the gutters without stretching, zooming or overlaying the foreground art. */
+#guestPortal.portal-stage:not(.hidden) {
+  position:relative; isolation:isolate; min-height:100dvh; padding:0;
+  background:#100923;
 }
-#guestPortal .storybook-wordmark-link { z-index:2; top:65%; height:max(44px,21%); }
+#guestPortal.portal-stage:not(.hidden)::before {
+  content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
+  background:linear-gradient(180deg,#10092380,#10092333 44%,#100923c7),
+    url('/assets/front-door/storybook-reference.jpg') center / cover no-repeat;
+  filter:blur(18px);
+}
+#guestPortal .storybook-stage {
+  position:relative; width:min(100%,159.765625svh);
+  width:min(100%,159.765625dvh); aspect-ratio:818/512; min-height:0; height:auto;
+  max-height:none; margin:0; background:transparent;
+}
+#guestPortal :is(.storybook-reference,.storybook-motion) {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:contain;
+}
+#guestPortal .storybook-motion {z-index:1; pointer-events:none}
+#guestPortal #enterBtn.storybook-wordmark-link {
+  z-index:2; top:64%; height:max(44px,25%); display:grid; place-items:end center;
+}
+#enterBtn.storybook-wordmark-link span {
+  margin-bottom:4px; padding:.28rem .7rem; color:#fff4ff; white-space:nowrap;
+  font:600 clamp(.69rem,2.1vw,.93rem)/1.2 system-ui,sans-serif;
+  border:1px solid #edc1ff9e; border-radius:999px;
+  background:#1b123b80; box-shadow:inset 0 1px 0 #fff3;
+  -webkit-backdrop-filter:blur(13px) saturate(135%);backdrop-filter:blur(13px) saturate(135%);
+}
+#enterBtn.storybook-wordmark-link b {font-weight:500;color:#cdeaff}
+#guestLogin :is(.login-submit,.login-back,.signup-action) {
+  border:1px solid #f4c8ff91;
+  -webkit-backdrop-filter:blur(16px) saturate(145%);backdrop-filter:blur(16px) saturate(145%);
+}
+#guestLogin .login-submit {
+  background:linear-gradient(95deg,#ffd1face,#bdb3f6d4 54%,#a8e8ffc9);
+}
 @media(prefers-reduced-motion:reduce){ #guestPortal .storybook-motion {display:none} }
 
 /* The real creator-desk artwork is fixed behind the translucent working pages.
