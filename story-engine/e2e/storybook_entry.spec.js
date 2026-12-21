@@ -202,3 +202,26 @@ test('the exact entrance video supports iPhone-style range requests and a no-mot
   await expect(page.locator('#storybookMotion')).toBeHidden();
   await expect(page.getByRole('link',{name:'Enter StoryEngine'})).toBeVisible();
 });
+
+test('the unchanged entrance scene auto-fits both orientations and keeps its glass entry control',async ({page})=>{
+  await page.goto('/');
+  const video=page.locator('#storybookMotion');
+  const entry=page.getByRole('link',{name:'Enter StoryEngine'});
+  await expect.poll(()=>video.evaluate(v=>[v.videoWidth,v.videoHeight])).toEqual([818,512]);
+  await expect(video).toHaveCSS('object-fit','contain');
+  await expect(video).toHaveCSS('clip-path','none');
+  for(const viewport of [{width:320,height:568},{width:390,height:844},{width:844,height:390},{width:1920,height:700}]){
+    await page.setViewportSize(viewport);
+    await expect(video).toBeInViewport({ratio:1});
+    await expect(entry).toBeInViewport({ratio:1});
+    const frame=await video.boundingBox();
+    expect(frame.width/frame.height).toBeCloseTo(818/512,2);
+    expect(frame.width).toBeLessThanOrEqual(viewport.width+1);
+    expect(frame.height).toBeLessThanOrEqual(viewport.height+1);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  }
+  await expect(entry.locator('span')).toHaveCSS('backdrop-filter',/blur/);
+  await entry.click();
+  await expect(page.locator('#guestLogin .login-glass')).toHaveCSS('backdrop-filter',/blur/);
+  await expect(page.getByRole('button',{name:/Back to the storybook/})).toHaveCSS('backdrop-filter',/blur/);
+});
