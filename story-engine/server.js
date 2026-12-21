@@ -263,6 +263,41 @@ const server = createServer((req, res) => {
   }
   const ext = extname(filePath);
 
+  // The approved first-party entrance clip is public. Single byte ranges keep
+  // inline playback compatible with clients that probe media before decoding.
+  if (urlPath === '/assets/front-door/storyengine-entrance.mp4') {
+    if (!['GET', 'HEAD'].includes(req.method)) {
+      res.writeHead(405, {Allow: 'GET, HEAD'});
+      return res.end();
+    }
+    const bytes = readFileSync(filePath);
+    res.setHeader('Content-Type', contentTypeFor(ext));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Accept-Ranges', 'bytes');
+    let start = 0, end = bytes.length - 1;
+    const range = req.headers.range;
+    if (range !== undefined) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (!match || (!match[1] && !match[2])) {
+        res.writeHead(416, {'Content-Range': 'bytes */' + bytes.length});
+        return res.end();
+      }
+      if (!match[1]) start = Math.max(0, bytes.length - Number(match[2]));
+      else {
+        start = Number(match[1]);
+        if (match[2]) end = Math.min(end, Number(match[2]));
+      }
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= bytes.length) {
+        res.writeHead(416, {'Content-Range': 'bytes */' + bytes.length});
+        return res.end();
+      }
+      res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + bytes.length);
+    }
+    res.writeHead(range === undefined ? 200 : 206, {'Content-Length': end - start + 1});
+    return res.end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
+  }
+
   if (ext === '.html' || ext === '.js') {
     enforcePageAccess(urlPath, req, res, () => {
       if (existsSync(filePath)) serveStatic(filePath, ext, res, {

@@ -179,17 +179,19 @@
   </style>
   <link rel="stylesheet" href="/brand-glass.css" />
   <link rel="stylesheet" href="/storybook-live-glass.css?v=ad03fe4b81c3e29c" />
+  <link rel="stylesheet" href="/story-reference-glass.css?v=a93b090c3a9171c8" />
 </head>
 <body>
   <section id="guestPortal" data-storybook-scroll class="guest-stage portal-stage" aria-labelledby="portalTitle">
     <h1 id="portalTitle" class="portal-sr-only">StoryEngine</h1>
     <div class="storybook-stage">
+      <video id="storybookMotion" class="storybook-motion" src="/assets/front-door/storyengine-entrance.mp4" poster="/assets/front-door/storybook-reference.jpg" muted playsinline preload="metadata" aria-hidden="true"></video>
       <img class="storybook-reference" src="/assets/front-door/storybook-reference.jpg" alt="A glowing open book with illustrated story worlds rising from its pages. Turn ideas into visual stories." width="1536" height="864" fetchpriority="high" />
       <a id="enterBtn" class="storybook-wordmark-link" href="?view=login" aria-label="Enter StoryEngine"></a>
     </div>
   </section>
 
-  <section id="guestLogin" data-storybook-scroll class="guest-stage login-stage hidden" aria-labelledby="loginTitle">
+  <section id="guestLogin" data-story-ref data-storybook-scroll class="guest-stage login-stage hidden" aria-labelledby="loginTitle">
     <div class="login-reference-stage" aria-hidden="true">
       <img src="/assets/front-door/creator-desk-reference.jpg" alt="" width="1024" height="1536" decoding="async" />
     </div>
@@ -200,8 +202,10 @@
       <p>Turn ideas into visual stories. <span aria-hidden="true">♡</span></p>
     </header>
     <div class="login-glass">
+      <svg class="ref-mark" viewBox="0 0 72 54" fill="none" aria-hidden="true"><path d="M25 15 20 4l10 5 6-8 6 8 10-5-5 11Z" stroke="#fff4d2" stroke-width="1.7" stroke-linejoin="round"/><path d="M36 25C25 17 15 18 7 23v23c9-4 19-4 29 5 10-9 20-9 29-5V23c-8-5-18-6-29 2Z" stroke="#eed9ff" stroke-width="2.6" stroke-linejoin="round"/><path d="M36 25v26" stroke="#8bdbff" stroke-width="2.4"/></svg>
       <p class="login-eyebrow">Welcome to</p>
       <h1 id="loginTitle" class="se-wordmark"><span class="se-story">Story</span><span class="se-engine">Engine</span></h1>
+      <p class="ref-strap">Turn ideas into visual stories. <span aria-hidden="true">♡</span></p>
       <p class="login-description">Sign in to enter your creative studio. Ready to tell a story?</p>
       <form id="emailLoginForm" class="hidden" method="post" action="/api/auth/public-account/login">
         <label for="loginEmail">Email address</label>
@@ -214,6 +218,12 @@
       <!-- PUBLIC_ACCOUNT_SIGNUP -->
       <p class="login-footnote" id="accountUnavailable" role="status" tabindex="-1">Account sign-in is temporarily unavailable. Please try again later.</p>
       <button type="button" class="login-back" id="backToPortal">← Back to the storybook</button>
+      <details class="story-ref-guide">
+        <summary>StoryEngine help</summary>
+        <h2>Find your next page</h2>
+        <p>Use your account if sign-in is available. This guide cannot sign you in, reset a password, or receive a private manuscript.</p>
+        <p>After entering the studio, start with an idea and use Story Architect to shape it. Opening a studio tool does not publish your work.</p>
+      </details>
     </div>
   </section>
 
@@ -476,6 +486,16 @@
     });
 
     const guestPortal = document.getElementById('guestPortal');
+    const storybookMotion = document.getElementById('storybookMotion');
+    const reduceStoryMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function syncStoryMotion() {
+      if (!guestPortal.classList.contains('hidden') && !reduceStoryMotion.matches) {
+        void storybookMotion.play().catch(() => {});
+      } else {
+        storybookMotion.pause();
+      }
+    }
+    reduceStoryMotion.addEventListener('change', syncStoryMotion);
     const guestLogin = document.getElementById('guestLogin');
     const creatorShell = document.getElementById('creatorShell');
     const emailForm = document.getElementById('emailLoginForm');
@@ -530,24 +550,29 @@
     function showPortal() {
       clearIntentControls();
       guestPortal.classList.remove('hidden');
+      syncStoryMotion();
       guestLogin.classList.add('hidden');
       creatorShell.classList.add('hidden');
       emailMessage.textContent = '';
       passwordInput.value = '';
     }
 
-    function showLogin() {
+    function showLogin(focusAccount = false) {
       clearIntentControls();
       guestPortal.classList.add('hidden');
+      syncStoryMotion();
       guestLogin.classList.remove('hidden');
       creatorShell.classList.add('hidden');
-      (accountPreview ? emailInput : accountUnavailable).focus({ preventScroll: true });
+      emailMessage.textContent = '';
+      passwordInput.value = '';
+      if (focusAccount) (accountPreview ? emailInput : accountUnavailable).focus({ preventScroll: true });
     }
 
     const creatorRoles = new Set(['creator', 'editor', 'reviewer', 'release_manager', 'administrator']);
 
     function showCreator(session) {
       guestPortal.classList.add('hidden');
+      syncStoryMotion();
       guestLogin.classList.add('hidden');
       creatorShell.classList.remove('hidden');
       renderIntentControls(session);
@@ -559,7 +584,7 @@
 
     document.getElementById('backToPortal').addEventListener('click', () => {
       const entrance = new URL(window.location.href);
-      entrance.searchParams.delete('view');
+      entrance.searchParams.set('view', 'storybook');
       window.location.assign(entrance);
     });
     emailForm.addEventListener('submit', async event => {
@@ -589,18 +614,24 @@
       await window.L99Auth.logout();
       shapeView.classList.add('hidden');
       frontView.classList.remove('hidden');
+      const home = new URL(window.location.href);
+      home.searchParams.delete('view');
+      window.history.replaceState(null, '', home);
       showPortal();
     });
 
     // Guests cannot see the creator workspace; valid sessions may resume it.
-    const directLogin = new URLSearchParams(window.location.search).get('view') === 'login';
+    const entryView = new URLSearchParams(window.location.search).get('view');
+    function showGuestHome() {
+      if (entryView === 'login') showLogin(true);
+      else showPortal();
+    }
     void window.L99Auth.currentSession()
       .then(session => {
         if (allowCreator(session)) showCreator(session);
-        else if (directLogin) showLogin();
-        else showPortal();
+        else showGuestHome();
       })
-      .catch(() => directLogin ? showLogin() : showPortal());
+      .catch(showGuestHome);
 
     updateFront();
   </script>
