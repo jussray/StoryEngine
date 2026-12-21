@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { establishBrowserSession } from './session.js';
 
-test('guest sees the portal, not the historical creator collage', async ({ page }) => {
+test('guest sees the video door, not the authenticated creator collage', async ({ page }) => {
   await page.goto('/front_door.html');
   await expect(page.locator('#guestPortal')).toBeVisible();
+  await expect(page.locator('#guestLogin')).toBeHidden();
   await expect(page.locator('.collage')).toBeHidden();
   await expect(page.locator('.medium-strip')).toBeHidden();
 });

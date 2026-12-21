@@ -1,0 +1,131 @@
+/* Creator-desk reference: original artwork, real DOM controls, no auth or routes here. */
+html:has([data-story-ref]:not(.hidden)) { scrollbar-color:#b98aec #160d27; scroll-padding-block-start:80px; }
+body[data-story-ref]:not(:has(#guestPortal)) {
+  --glass-ref:#eab4e57d;
+  color:#fbf0ff;
+  background:
+    radial-gradient(ellipse at 15% 0%,#614076 0%,transparent 44%),
+    radial-gradient(ellipse at 94% 12%,#263463 0%,transparent 40%),
+    radial-gradient(ellipse at 75% 65%,#3f1f4b 0%,transparent 46%),#110c20;
+  background-attachment:fixed;
+  min-height:100svh;
+}
+body[data-story-ref]:not(:has(#guestPortal)) :is(.card,.panel,.surface,form.card,.writing-header,.story-glass,.creation-card,.hero-card,.command-card,.video-panel,.chapter-card) {
+  background:linear-gradient(145deg,#40274eb0,#171831c9);
+  border-color:#eab4e570;
+  box-shadow:inset 0 1px #ffe9ff32,0 14px 38px #0803136b;
+  -webkit-backdrop-filter:blur(17px) saturate(145%);
+  backdrop-filter:blur(17px) saturate(145%);
+}
+body[data-story-ref]:not(:has(#guestPortal)) :is(.card,.panel,.surface,.story-glass,.writing-header) :is(h1,h2,h3) {color:#fff0ff}
+body[data-story-ref]:not(:has(#guestPortal)) :is(a.pill,a.btn,button:not(.icon-only)) {
+  border-color:#eab4e580; box-shadow:inset 0 1px #fff2;
+}
+body[data-story-ref]:not(:has(#guestPortal)) :is(a.pill,a.btn) {color:#f7defb}
+body[data-story-ref]:not(:has(#guestPortal)) :is(button.primary,.btn.primary) {
+  background:linear-gradient(110deg,#bb68ea,#8ca0ff 65%,#70d5ef);color:#1d1635;border-color:#dfb6ff;
+}
+body[data-story-ref]:not(:has(#guestPortal)) > header,
+body[data-story-ref]:not(:has(#guestPortal)) > main > header:is(.top,.writing-header) {
+  position:sticky;top:0;z-index:20;
+  min-height:52px;height:auto;
+  background:linear-gradient(120deg,#301a43db,#191831d9);
+  border-color:#eab4e572;
+  box-shadow:inset 0 1px #ffe3ff38,0 8px 25px #08031475;
+  -webkit-backdrop-filter:blur(19px) saturate(155%);
+  backdrop-filter:blur(19px) saturate(155%);
+}
+body[data-story-ref]:not(:has(#guestPortal)) :is(input,textarea,select):not([type=checkbox],[type=radio]) {
+  background:#18132dbb;color:#fff3ff;border-color:#d5a9e76e;
+}
+[data-story-ref] :is(a,button,input,select,textarea,summary):focus-visible {outline:2px solid #9de8ff;outline-offset:3px}
+[data-story-ref] :is(a,button,input,select,textarea,summary) {scroll-margin-top:82px}
+#guestLogin.login-stage:not(.hidden) {
+  overflow:clip; isolation:isolate; min-height:100svh;
+  background:radial-gradient(ellipse at 45% 26%,#642949 0%,#271333 52%,#10091d 90%);
+  padding:0 14px 32px;
+}
+
+#guestLogin.login-stage:not(.hidden)::before {
+  content:"";position:absolute;inset:45% 0 0;z-index:-1;pointer-events:none;
+  background:
+    linear-gradient(180deg,transparent,#130a22a6 36%,#130a22d9 100%),
+    url('/assets/front-door/creator-desk-reference.jpg') center top / max(100%, 630px) auto no-repeat;
+  /* Keep the background image's upper scenery only; the lower baked controls are masked. */
+  background-size:100% 100%,max(100%, 630px) auto;
+  mask-image:linear-gradient(transparent,black 32%,black 72%,transparent);
+  max-height:440px;
+  opacity:.53;
+}
+
+#guestLogin .login-reference-stage {
+  width:min(1024px,100%,82svh); isolation:isolate;
+  /* Reveal only scenery. The buttons painted into the reference are never visible as controls. */
+  aspect-ratio:1024 / 820;
+  box-shadow:0 0 70px #a04b6358;
+}
+#guestLogin .login-reference-stage::after {
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse at 51% 93%,#ffb58564,transparent 42%);
+  mix-blend-mode:screen; animation:storyRefGlow 8s ease-in-out infinite;
+}
+@keyframes storyRefGlow {0%,100%{opacity:.35}50%{opacity:.86}}
+#guestLogin .login-glass {
+  width:min(100%,530px); margin-top:clamp(-28px,-2.6vw,-10px);
+  border-radius:clamp(20px,3vw,32px); border:1px solid #ffc3fe;
+  background:linear-gradient(145deg,#31174696,#11152fb9 65%,#2b1738a8);
+  -webkit-backdrop-filter:blur(22px) saturate(160%);
+  backdrop-filter:blur(22px) saturate(160%);
+  box-shadow:inset 0 1px 1px #fff7,0 0 32px #ff85d35e,0 0 45px #65bbff32,0 18px 50px #0d071fc9;
+}
+#guestLogin .ref-strap {font:italic 500 clamp(15px,2.4vw,19px)/1.32 Georgia,serif;color:#fde8fc;margin:.4rem 0 .75rem}
+#guestLogin .ref-mark {display:block;width:56px;height:42px;margin:0 auto 5px;filter:drop-shadow(0 0 5px #ea71ff) drop-shadow(0 0 14px #65bffc)}
+#guestLogin .login-eyebrow {color:#f9ddf7}
+#guestLogin .login-submit {background:linear-gradient(95deg,#ff75cf,#b38bff 49%,#58d8fa);color:#19132d;min-height:48px}
+#guestLogin .login-input-wrap {background:#1d132b89;border-color:#ffcafe7a}
+#guestLogin :is(.login-back,.signup-action){min-height:44px}
+.story-ref-guide {
+  padding:0 .85rem; margin:.7rem 0 0; text-align:start;
+  color:#f8e8ff; background:linear-gradient(135deg,#482955ac,#241631ab);
+  border:1px solid #e2adeb75; border-radius:15px; line-height:1.5; font-size:.9rem;
+}
+.story-ref-guide > summary { cursor:pointer;min-height:44px;align-content:center;color:#ffdef8;font-weight:700 }
+.story-ref-guide[open] {padding-bottom:.7rem}
+.story-ref-guide h2 {font-size:1rem;margin:.2rem 0 .4rem}
+.story-ref-guide p {margin:.4rem 0}
+.story-ref-guide a {color:#bdefff;text-decoration:underline}
+.ref-guide-studio {margin:0 0 1rem}
+@media(max-width:640px){
+  #guestLogin .login-reference-stage {width:calc(100% + 28px);max-width:none;margin-inline:-14px}
+  body[data-story-ref]:not(:has(#guestPortal)) > header,
+  body[data-story-ref]:not(:has(#guestPortal)) > main > header:is(.top,.writing-header) {flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:no-preference){
+  html:has([data-story-ref]:not(.hidden)){scroll-behavior:smooth}
+}
+@media(prefers-reduced-motion:reduce){
+  #guestLogin .login-reference-stage::after {animation:none}
+  html:has([data-story-ref]:not(.hidden)){scroll-behavior:auto}
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  #guestLogin .login-glass,body[data-story-ref]:not(:has(#guestPortal)) > header {background:#27182f}
+}
+
+/* First screen plays Ray's uploaded 4.5s film once. Use the poster for reduced motion. */
+#guestPortal .storybook-motion {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:contain; z-index:1;
+  pointer-events:none; clip-path:inset(0 0 4.5% 0);
+}
+#guestPortal .storybook-wordmark-link { z-index:2; top:65%; height:max(44px,21%); }
+@media(prefers-reduced-motion:reduce){ #guestPortal .storybook-motion {display:none} }
+
+/* The real creator-desk artwork is fixed behind the translucent working pages.
+   Size the image so only the top scenery is in frame, never its painted controls. */
+body[data-story-ref]:not(:has(#guestPortal)),
+body:has(#creatorShell:not(.hidden)) { isolation:isolate; }
+body[data-story-ref]:not(:has(#guestPortal))::before,
+body:has(#creatorShell:not(.hidden))::before {
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+  background:linear-gradient(160deg,#21142c91,#171025aa 53%,#130a22de),
+    url('/assets/front-door/creator-desk-reference.jpg') center top / max(100vw,130svh) auto no-repeat;
+}

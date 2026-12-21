@@ -6,19 +6,17 @@ test('public portal exposes no creator tools, never asks guests for an access ke
   const dialogs = [];
   page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss(); });
 
-  await page.goto('/front_door.html');
+  await page.goto('/');
   await expect(page.locator('#guestPortal')).toBeVisible();
+  await expect(page.locator('#guestLogin')).toBeHidden();
+  await page.getByRole('link', { name: /Enter StoryEngine/ }).click();
+  await expect(page.locator('#guestLogin')).toBeVisible();
   await expect(page.getByRole('link', {name:'Sign Up', exact:true})).toHaveCount(0);
   const disabledSignup = await page.request.get('/signup', {failOnStatusCode:false});
   expect(disabledSignup.status()).toBe(404);
-  await expect(page.locator('#guestLogin')).toBeHidden();
   await expect(page.locator('#creatorShell')).toBeHidden();
   await expect(page.locator('#vision')).toBeHidden();
   await expect(page.locator('.format-rail')).toHaveCount(0);
-
-  await page.getByRole('link', { name: /Enter StoryEngine/ }).click();
-  await expect(page.locator('#guestLogin')).toBeVisible();
-  await expect(page.locator('#creatorShell')).toBeHidden();
 
   await expect(page.getByLabel('Account access key')).toHaveCount(0);
   await expect(page.locator('#accountUnavailable')).toBeVisible();
@@ -55,6 +53,7 @@ test('fixture creator session mints an HttpOnly cookie, reveals creator flow and
 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.locator('#guestPortal')).toBeVisible();
+  await expect(page.locator('#guestLogin')).toBeHidden();
   await expect(page.locator('#creatorShell')).toBeHidden();
 
   const protectedPage = await page.request.get('/story_engine.html', { failOnStatusCode: false });
@@ -66,12 +65,13 @@ test('fixture creator session mints an HttpOnly cookie, reveals creator flow and
 
 test('mobile entrance and account sign-in are readable without public navigation cards', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/front_door.html');
-  await expect(page.locator('#guestPortal')).toBeVisible();
+  await page.goto('/');
   await expect(page.getByRole('link', { name: /Enter StoryEngine/ })).toBeInViewport();
+  await page.getByRole('link', { name: /Enter StoryEngine/ }).click();
+  await expect(page.locator('#guestLogin')).toBeVisible();
+  await expect(page.locator('.login-reference-stage')).toBeInViewport();
   await expect(page.locator('.format-rail')).toHaveCount(0);
 
-  await page.getByRole('link', { name: /Enter StoryEngine/ }).click();
   await expect(page.getByLabel('Account access key')).toHaveCount(0);
   await expect(page.locator('#accountUnavailable')).toBeInViewport();
   await expect(page.locator('#creatorShell')).toBeHidden();
