@@ -271,7 +271,7 @@
       </div>
         <div class="front-copy">
           <p class="eyebrow">✦ Create your next world</p>
-          <h1 id="frontTitle">What do you want to create?</h1>
+          <h1 id="frontTitle" tabindex="-1">What do you want to create?</h1>
           <p>Start with the idea. We’ll shape the rest together.</p>
         </div>
         <div class="context-shell">
@@ -570,12 +570,20 @@
 
     const creatorRoles = new Set(['creator', 'editor', 'reviewer', 'release_manager', 'administrator']);
 
-    function showCreator(session) {
+    function showCreator(session, focusComposer = false) {
+      if (!allowCreator(session)) {
+        showLogin();
+        return false;
+      }
       guestPortal.classList.add('hidden');
       syncStoryMotion();
       guestLogin.classList.add('hidden');
       creatorShell.classList.remove('hidden');
       renderIntentControls(session);
+      // Announce the existing writing surface after explicit sign-in, without
+      // auto-opening the soft keyboard or stealing focus on session resume.
+      if (focusComposer) document.getElementById('frontTitle').focus({ preventScroll: true });
+      return true;
     }
 
     function allowCreator(session) {
@@ -599,7 +607,10 @@
       emailMessage.textContent = 'Checking your account…';
       try {
         const session = await window.L99Auth.signInWithEmail(email, password);
-        showCreator(session);
+        if (!showCreator(session, true)) {
+          emailMessage.textContent = 'A creator account is required.';
+          return;
+        }
         window.scrollTo({ top: 0, behavior: 'instant' });
       } catch (error) {
         emailMessage.textContent = error instanceof TypeError ? 'Email sign-in is unavailable. Try again later.' : error.message;
