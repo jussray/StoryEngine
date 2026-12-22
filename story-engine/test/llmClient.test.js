@@ -11,6 +11,8 @@ const ENV_KEYS = [
   'OPENAI_API_KEY',
   'OPENROUTER_API_KEY',
   'LLM_BASE_URL',
+  'LLM_TEST_GATEWAY_ENABLED',
+  'LLM_TEST_GATEWAY_KEY',
   'LLM_ERROR_BODY_MAX_BYTES',
   'LLM_TIMEOUT_MS'
 ];
@@ -359,3 +361,44 @@ test('Anthropic spending limit is classified as a safe external blocker without 
     restoreEnv(priorEnv);
   }
 });
+
+
+const OPENAI_ROUTE_CASES = [
+  { name: 'router without router key rejects native key before fetch', provider: 'openrouter', env: {OPENAI_API_KEY:'fixture-native'}, reject: true },
+  { name: 'explicit native stays native with both keys', provider: 'openai', env: {OPENAI_API_KEY:'fixture-native',OPENROUTER_API_KEY:'fixture-router'}, expected: ['https://api.openai.com/v1/chat/completions','Bearer fixture-native','openai'] },
+  { name: 'native refuses third-party override', provider: 'openai', env: {OPENAI_API_KEY:'fixture-native',LLM_BASE_URL:'https://example.invalid/v1'}, reject: true },
+  { name: 'router refuses arbitrary override', provider: 'openrouter', env: {OPENROUTER_API_KEY:'fixture-router',LLM_BASE_URL:'https://example.invalid/v1'}, reject: true },
+  { name: 'local test gateway uses only fixture credential and labels receipt', provider: 'openrouter', env: {OPENAI_API_KEY:'fixture-native',OPENROUTER_API_KEY:'fixture-router',LLM_BASE_URL:'http://127.0.0.1:3199/v1',LLM_TEST_GATEWAY_ENABLED:'1',LLM_TEST_GATEWAY_KEY:'fixture-local'}, expected: ['http://127.0.0.1:3199/v1/chat/completions','Bearer fixture-local','openrouter'], fixture: true },
+  { name: 'canonical router uses its own credential', provider: 'openrouter', env: {OPENROUTER_API_KEY:'fixture-router'}, expected: ['https://openrouter.ai/api/v1/chat/completions','Bearer fixture-router','openrouter'] },
+  { name: 'implicit OpenAI task preserves router-only configuration', env: {OPENROUTER_API_KEY:'fixture-router'}, expected: ['https://openrouter.ai/api/v1/chat/completions','Bearer fixture-router','openrouter'] }
+];
+for (const route of OPENAI_ROUTE_CASES) {
+  test(route.name, { concurrency: false }, async () => {
+    const priorEnv = captureEnv();
+    const priorFetch = globalThis.fetch;
+    const calls = [];
+    try {
+      for (const key of ['OPENAI_API_KEY','OPENROUTER_API_KEY','LLM_BASE_URL','LLM_TEST_GATEWAY_ENABLED','LLM_TEST_GATEWAY_KEY']) delete process.env[key];
+      Object.assign(process.env, route.env);
+      globalThis.fetch = async (url, init) => {
+        calls.push([String(url),init.headers.Authorization]);
+        return new Response(JSON.stringify({id:'fixture',model:'fixture-model',choices:[{message:{content:'ok'}}]}),{status:200});
+      };
+      const {completeWithReceipt} = await freshClient();
+      const request = () => completeWithReceipt('fixture',{provider:route.provider,task:'entity_extraction',maxRetries:0});
+      if (route.reject) {
+        await assert.rejects(request);
+        assert.equal(calls.length,0);
+      } else {
+        const receipt=await request();
+        assert.deepEqual(calls,[[route.expected[0],route.expected[1]]]);
+        assert.equal(receipt.provenance.provider,route.expected[2]);
+        assert.equal(receipt.text,'ok');
+        assert.equal(Boolean(receipt.provenance.synthetic_fixture),Boolean(route.fixture));
+      }
+    } finally {
+      globalThis.fetch=priorFetch;
+      restoreEnv(priorEnv);
+    }
+  });
+}

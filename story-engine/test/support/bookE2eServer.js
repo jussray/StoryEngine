@@ -38,7 +38,8 @@ const provider = createServer(async (req, res) => {
 
 provider.listen(providerPort, '127.0.0.1', async () => {
   process.env.LLM_BASE_URL = `http://127.0.0.1:${providerPort}/v1`;
-  process.env.OPENROUTER_API_KEY = 'playwright-book-test-only';
+  process.env.LLM_TEST_GATEWAY_ENABLED = '1';
+  process.env.LLM_TEST_GATEWAY_KEY = 'playwright-book-test-only';
   process.env.GHOST_WRITER_PROVIDER = 'openrouter';
   process.env.DEFAULT_WRITING_LLM = 'openrouter';
   process.env.AUTONOMOUS_BOOK_CHAPTER_COUNT = '6';

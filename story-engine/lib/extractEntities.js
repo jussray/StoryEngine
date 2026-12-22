@@ -187,7 +187,8 @@ function normalizeExtraction(raw = {}) {
 }
 
 async function modelExtract(chapterText, options = {}) {
-  if (!process.env.OPENAI_API_KEY && !process.env.OPENROUTER_API_KEY && !process.env.LLM_BASE_URL) return null;
+  if (!process.env.OPENAI_API_KEY && !process.env.OPENROUTER_API_KEY
+      && !(process.env.LLM_TEST_GATEWAY_ENABLED === '1' && process.env.LLM_TEST_GATEWAY_KEY)) return null;
 
   const prompt = `Extract story continuity entities from the chapter. Return ONLY valid JSON with keys: characters, locations, relationships, lore, objects, timeline, conflicts.\n\nEach conflict must include: entity_type, entity_id, field, old_value, new_value, summary, evidence.\n\nUse stable lowercase ids. Do not invent facts that are not present.\n\nChapter label: ${options.chapter_label || 'chapter'}\n\nChapter text:\n${String(chapterText || '').slice(0, Number(options.max_model_chars || 60000))}`;
 

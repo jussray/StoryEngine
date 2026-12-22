@@ -56,7 +56,7 @@ async function startProviderStub() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   return {
-    baseUrl: `http://127.0.0.1:${address.port}`,
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
     close: () => new Promise(resolve => server.close(resolve))
   };
 }
@@ -65,13 +65,15 @@ test('Autonomous Studio persists a complete book before runtime and cannot relea
   const provider = await startProviderStub();
   const previous = {
     LLM_BASE_URL: process.env.LLM_BASE_URL,
-    OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+    LLM_TEST_GATEWAY_ENABLED: process.env.LLM_TEST_GATEWAY_ENABLED,
+    LLM_TEST_GATEWAY_KEY: process.env.LLM_TEST_GATEWAY_KEY,
     GHOST_WRITER_PROVIDER: process.env.GHOST_WRITER_PROVIDER,
     DEFAULT_WRITING_LLM: process.env.DEFAULT_WRITING_LLM,
     AUTONOMOUS_BOOK_CHAPTER_COUNT: process.env.AUTONOMOUS_BOOK_CHAPTER_COUNT
   };
   process.env.LLM_BASE_URL = provider.baseUrl;
-  process.env.OPENROUTER_API_KEY = 'test-only-key';
+  process.env.LLM_TEST_GATEWAY_ENABLED = '1';
+  process.env.LLM_TEST_GATEWAY_KEY = 'test-only-key';
   process.env.GHOST_WRITER_PROVIDER = 'openrouter';
   process.env.DEFAULT_WRITING_LLM = 'openrouter';
   process.env.AUTONOMOUS_BOOK_CHAPTER_COUNT = '6';
