@@ -42,8 +42,14 @@ const SUCCESS_BODY_MAX_BYTES = boundedInteger(process.env.LLM_SUCCESS_BODY_MAX_B
 
 function pickProvider(options = {}) {
   if (options.provider) return options.provider;
-  if (options.task && DEFAULT_TASK_PROVIDERS[options.task]) return DEFAULT_TASK_PROVIDERS[options.task];
-  return process.env.DEFAULT_LLM || DEFAULT_TASK_PROVIDERS.default;
+  const provider = options.task && DEFAULT_TASK_PROVIDERS[options.task]
+    ? DEFAULT_TASK_PROVIDERS[options.task]
+    : (process.env.DEFAULT_LLM || DEFAULT_TASK_PROVIDERS.default);
+  // Preserve compatibility for implicit OpenAI tasks on router-only setups.
+  // Explicit provider requests are never silently switched.
+  if (provider === 'openai' && !process.env.OPENAI_API_KEY
+      && (process.env.OPENROUTER_API_KEY || (process.env.LLM_TEST_GATEWAY_ENABLED === '1' && process.env.LLM_TEST_GATEWAY_KEY))) return 'openrouter';
+  return provider;
 }
 
 function pickModel(provider, options = {}) {
@@ -288,14 +294,20 @@ async function fetchWithPolicy(provider, url, init, options = {}, consume = resp
 }
 
 async function completeOpenAIWithReceipt(prompt, options = {}) {
-  const useOpenRouter = options.provider === 'openrouter' || process.env.LLM_BASE_URL || process.env.OPENROUTER_API_KEY;
-  const provider = useOpenRouter ? 'openrouter' : 'openai';
-  const apiKey = useOpenRouter ? process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY : process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error(useOpenRouter ? 'OPENROUTER_API_KEY or OPENAI_API_KEY is required.' : 'OPENAI_API_KEY is required.');
-
-  const baseUrl = process.env.LLM_BASE_URL || (useOpenRouter ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1');
+  const provider = options.provider;
+  const baseUrl = provider === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1';
+  const override = process.env.LLM_BASE_URL?.trim().replace(/\/$/, '');
+  const testGateway = provider === 'openrouter' && process.env.LLM_TEST_GATEWAY_ENABLED === '1'
+    && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1$/.test(override || '');
+  if (override && override !== baseUrl && !testGateway) {
+    throw new Error('LLM_BASE_URL does not match the selected provider.');
+  }
+  const destination = testGateway ? override : baseUrl;
+  const keyName = testGateway ? 'LLM_TEST_GATEWAY_KEY' : provider === 'openrouter' ? 'OPENROUTER_API_KEY' : 'OPENAI_API_KEY';
+  const apiKey = process.env[keyName]?.trim();
+  if (!apiKey) throw new Error(`${keyName} is required.`);
   const model = pickModel(provider, options);
-  const { data, text } = await fetchWithPolicy(provider, `${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+  const { data, text } = await fetchWithPolicy(provider, `${destination}/chat/completions`, {
     method: 'POST',
     headers: headers({ Authorization: `Bearer ${apiKey}` }),
     body: JSON.stringify({
@@ -328,6 +340,7 @@ async function completeOpenAIWithReceipt(prompt, options = {}) {
     text,
     provenance: Object.freeze({
       provider,
+      ...(testGateway ? { synthetic_fixture: true } : {}),
       requested_model: model,
       response_model: typeof data.model === 'string' ? data.model : null,
       response_id: typeof data.id === 'string' ? data.id : null
@@ -442,7 +455,7 @@ export function llmRoutingSnapshot() {
     default_provider: process.env.DEFAULT_LLM || DEFAULT_TASK_PROVIDERS.default,
     task_providers: DEFAULT_TASK_PROVIDERS,
     models: DEFAULT_MODELS,
-    openrouter_enabled: Boolean(process.env.OPENROUTER_API_KEY || process.env.LLM_BASE_URL),
+    openrouter_enabled: Boolean(process.env.OPENROUTER_API_KEY),
     timeout_ms: DEFAULT_TIMEOUT_MS,
     max_retries: DEFAULT_MAX_RETRIES,
     max_tokens_cap: MAX_TOKENS_CAP,
