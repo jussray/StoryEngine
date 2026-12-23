@@ -20,7 +20,8 @@ test('public front door has only the immersive portal and real sign-in, no tools
   assert.doesNotMatch(html, /Continue with Google|Continue with Apple/);
   const portal = html.slice(html.indexOf('id="guestPortal"'), html.indexOf('id="guestLogin"'));
   assert.match(portal, /storybook-reference\.jpg/);
-  assert.match(portal, /id="enterBtn"[^>]*href="\?view=login"[^>]*aria-label="Enter StoryEngine"/);
+  assert.match(portal, /id="enterBtn"[^>]*href="\?view=login"[^>]*aria-label="StoryEngine"[^>]*><\/a>/);
+  assert.doesNotMatch(portal, /Enter StoryEngine|portal-entry/);
   assert.equal((portal.match(/<(?:a|button)\b/g) || []).length, 1);
   assert.doesNotMatch(portal, /portal-entry|sticky-note|feature-rails|style-chips/);
 
