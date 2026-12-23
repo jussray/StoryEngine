@@ -9,7 +9,7 @@ test('public portal exposes no creator tools, never asks guests for an access ke
   await page.goto('/');
   await expect(page.locator('#guestPortal')).toBeVisible();
   await expect(page.locator('#guestLogin')).toBeHidden();
-  await page.getByRole('link', { name: /Enter StoryEngine/ }).click();
+  await page.getByRole('link', { name: 'StoryEngine', exact: true }).click();
   await expect(page.locator('#guestLogin')).toBeVisible();
   await expect(page.getByRole('link', {name:'Sign Up', exact:true})).toHaveCount(0);
   const disabledSignup = await page.request.get('/signup', {failOnStatusCode:false});
@@ -66,8 +66,8 @@ test('fixture creator session mints an HttpOnly cookie, reveals creator flow and
 test('mobile entrance and account sign-in are readable without public navigation cards', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  await expect(page.getByRole('link', { name: /Enter StoryEngine/ })).toBeInViewport();
-  await page.getByRole('link', { name: /Enter StoryEngine/ }).click();
+  await expect(page.getByRole('link', { name: 'StoryEngine', exact: true })).toBeInViewport();
+  await page.getByRole('link', { name: 'StoryEngine', exact: true }).click();
   await expect(page.locator('#guestLogin')).toBeVisible();
   await expect(page.locator('.login-reference-stage')).toBeInViewport();
   await expect(page.locator('.format-rail')).toHaveCount(0);
