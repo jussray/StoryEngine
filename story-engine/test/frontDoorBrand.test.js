@@ -92,3 +92,30 @@ test('the fingerprinted glass stylesheet is opt-in only for working creator page
   }).map(name => name.slice(0, -5)).sort();
   assert.deepEqual(enabled, sources);
 });
+
+test('every e2e entrance locator matches the front-door wordmark accessible name', () => {
+  // Recurrence guard (2026-12-23): #242 renamed the entrance aria-label from
+  // 'Enter StoryEngine' to 'StoryEngine' and updated storybook_entry.spec.js
+  // but not public_auth_boundary.spec.js, so Guardrails Playwright failed on
+  // main. Any future rename must update every spec in the same change.
+  const label = portalEntranceLabel();
+  const e2eDir = new URL('../e2e/', import.meta.url);
+  const stale = [];
+  for (const name of readdirSync(e2eDir).filter(n => n.endsWith('.spec.js'))) {
+    const source = readFileSync(new URL(name, e2eDir), 'utf8');
+    for (const match of source.matchAll(/getByRole\(\s*'link'\s*,\s*\{\s*name:\s*(?:'([^']*)'|\/([^/]*)\/[a-z]*)/g)) {
+      const wanted = match[1] ?? match[2];
+      if (/StoryEngine/.test(wanted) && wanted !== label && !new RegExp(wanted).test(label)) {
+        stale.push(`${name}: link name ${JSON.stringify(wanted)} != entrance aria-label ${JSON.stringify(label)}`);
+      }
+    }
+  }
+  assert.deepEqual(stale, []);
+});
+
+function portalEntranceLabel() {
+  const portal = html.slice(html.indexOf('id="guestPortal"'), html.indexOf('id="guestLogin"'));
+  const match = portal.match(/id="enterBtn"[^>]*aria-label="([^"]*)"/);
+  assert.ok(match, 'entrance link must carry an aria-label');
+  return match[1];
+}
