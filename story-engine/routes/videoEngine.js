@@ -3,7 +3,7 @@
 import { createReadStream, statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { json } from '../lib/miniRouter.js';
-import { requireRole, requireWorkspaceAccess } from '../lib/securityContext.js';
+import { requireRole, requireWorkspaceAccess, requireHumanAuthority } from '../lib/securityContext.js';
 import { MOTION_LADDER, MOTION_RENDERER_OPTIONS, validateVisualWonder } from '../lib/visualWonder.js';
 import {
   VIDEO_ENGINE_OPTIONS,
@@ -46,9 +46,7 @@ import {
   acquireRenderLease,
   attachRenderLedger,
   beginRenderAttempt,
-  recordMasterAssembly,
   recordRenderAttemptFailure,
-  recordRenderReview,
   recordRenderSubmission,
   releaseRenderLease
 } from '../lib/videoRenderLedger.js';
@@ -62,7 +60,7 @@ function publicFailures(error) {
 
 function openRenderStatus(error) {
   if (error?.code === 'OPEN_RENDER_JOB_NOT_FOUND' || error?.code === 'OPEN_RENDER_NOT_FOUND' || /not found/i.test(error?.message || '')) return 404;
-  if (['OPEN_RENDER_PREVIEW_NOT_VALIDATED', 'OPEN_RENDER_SHOTS_NOT_APPROVED', 'OPEN_RENDER_REVIEW_NOT_READY', 'SHOT_CONTINUITY_CONTRACT_BLOCKED'].includes(error?.code)) return 409;
+  if (['OPEN_RENDER_PREVIEW_NOT_VALIDATED', 'OPEN_RENDER_SHOTS_NOT_APPROVED', 'OPEN_RENDER_REVIEW_NOT_READY', 'RENDER_ARTIFACT_UNVERIFIED', 'RENDER_ARTIFACT_CONFLICT', 'RENDER_LINEAGE_MISMATCH', 'RENDER_STATE_CONFLICT', 'SHOT_CONTINUITY_CONTRACT_BLOCKED'].includes(error?.code)) return 409;
   if (['OPEN_RENDER_COMPUTE_UNCONFIGURED', 'OPEN_RENDER_COMPUTE_UNREACHABLE', 'OPEN_RENDER_COMPUTE_TIMEOUT', 'OPEN_RENDER_MEDIA_TOOLING_UNAVAILABLE'].includes(error?.code)) return 503;
   if (['OPEN_RENDER_WORKFLOW_UNAVAILABLE', 'OPEN_RENDER_WORKFLOW_INVALID', 'OPEN_RENDER_MODEL_MANIFEST_INVALID', 'OPEN_RENDER_COMFYUI_NODES_MISSING', 'OPEN_RENDER_MODEL_FILES_MISSING', 'BLOCKED_LICENSE_REVIEW', 'BLOCKED_CANON_REFERENCE'].includes(error?.code)) return 422;
   return 400;
@@ -323,13 +321,13 @@ export default function videoEngineRoutes(router, db) {
     }
   });
 
-  router.post('/api/video-engine/open-renders/:render_id/review', (req, res) => {
+  router.post('/api/video-engine/open-renders/:render_id/review', requireRole('reviewer'), (req, res) => {
+    if (!requireHumanAuthority(req,res)) return;
     try {
       const existing = getOpenVideoRender(db, req.params.render_id);
       if (!existing) return json(res, 404, { error: 'Open video render not found.' });
       if (!requireWorkspaceAccess(req, res, existing.workspace_id)) return;
-      const reviewed = reviewOpenVideoRender(db, req.params.render_id, req.body || {});
-      recordRenderReview(db, reviewed);
+      const reviewed = reviewOpenVideoRender(db, req.params.render_id, req.body || {}, req.auth);
       json(res, 200, attachRenderLedger(db, reviewed));
     } catch (error) { openRenderError(res, error, 'Open video film review could not be saved.'); }
   });
@@ -341,8 +339,7 @@ export default function videoEngineRoutes(router, db) {
       if (!requireWorkspaceAccess(req, res, job.workspace_id)) return;
       ensureStoryVideoContinuityGate(db, req.params.job_id);
       const assembled = assembleOpenVideoMaster(db, req.params.job_id);
-      const ledger = recordMasterAssembly(db, assembled);
-      json(res, 201, { ...assembled, ledger });
+      json(res, 201, assembled);
     } catch (error) { openRenderError(res, error, 'Open video assembly could not complete.'); }
   });
 

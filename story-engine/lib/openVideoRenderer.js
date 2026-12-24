@@ -8,6 +8,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
+  statSync,
   rmSync,
   writeFileSync
 } from 'node:fs';
@@ -19,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { getStoryVideoJob } from './videoEngine.js';
 import { createContinuityCookie, createProofCookie, classifyReceiptContinuity } from './videoContinuity.js';
 import { log } from '../models/eventModel.js';
+import { assertAssemblyReview, recordRenderReview, ensureVideoRenderLedgerSchema, recordMasterAssembly } from './videoRenderLedger.js';
 
 const RENDERER = 'comfyui_wan22_ti2v_5b_v2';
 const DEFAULT_WORKFLOW_PATH = fileURLToPath(new URL('../config/leevize-wan22-ti2v-5b-api.json', import.meta.url));
@@ -742,12 +745,16 @@ export async function pollOpenVideoRender(db, renderId) {
   return publicRender(db.prepare('SELECT * FROM story_video_open_renders WHERE render_id=?').get(renderId), job);
 }
 
-export function reviewOpenVideoRender(db, renderId, input = {}) {
+export function reviewOpenVideoRender(db, renderId, input = {}, reviewer) {
   ensureOpenVideoRendererSchema(db);
+  ensureVideoRenderLedgerSchema(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
   const row = db.prepare('SELECT * FROM story_video_open_renders WHERE render_id=?').get(renderId);
   if (!row) throw Object.assign(new Error('Open video render not found.'), { code: 'OPEN_RENDER_NOT_FOUND' });
   const job = getStoryVideoJob(db, row.job_id);
   if (!job) throw Object.assign(new Error('Video job not found.'), { code: 'OPEN_RENDER_JOB_NOT_FOUND' });
+  if (row.continuity_cookie !== createContinuityCookie(job).value) throw Object.assign(new Error('Review is stale for the current story revision.'),{code:'RENDER_LINEAGE_MISMATCH'});
   if (row.status !== 'complete' || row.technical_status !== 'passed') throw Object.assign(new Error('Only technically verified footage can receive film QA.'), { code: 'OPEN_RENDER_REVIEW_NOT_READY' });
   const continuity = text(input.continuity_status, row.continuity_status);
   const editorial = text(input.editorial_status, row.editorial_status);
@@ -761,7 +768,11 @@ export function reviewOpenVideoRender(db, renderId, input = {}) {
   receipt.reviewed_at = Date.now();
   db.prepare(`UPDATE story_video_open_renders SET continuity_status=?,editorial_status=?,review_notes=?,receipt_json=?,updated_at=? WHERE render_id=?`).run(continuity, editorial, notes, JSON.stringify(receipt), Date.now(), renderId);
   log(db, { workspace_id: job.workspace_id, mode: 'video_engine', event_type: 'video.open_render.reviewed', payload: { job_id: job.job_id, shot_id: row.shot_id, render_id: renderId, continuity_status: continuity, editorial_status: editorial } });
-  return publicRender(db.prepare('SELECT * FROM story_video_open_renders WHERE render_id=?').get(renderId), job);
+  const reviewed = publicRender(db.prepare('SELECT * FROM story_video_open_renders WHERE render_id=?').get(renderId), job);
+  recordRenderReview(db, reviewed, reviewer);
+  db.exec('COMMIT');
+  return reviewed;
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
 export async function renderOpenVideoShot(db, jobId, shotId, options = {}) {
@@ -821,13 +832,65 @@ export function getOpenVideoRenderFile(db, renderId) {
 function latestApprovedShotFiles(db, job) {
   const cookie = createContinuityCookie(job).value;
   return (job.blueprint?.shots || []).map(shot => {
-    const row = db.prepare(`SELECT * FROM story_video_open_renders WHERE job_id=? AND shot_id=? AND continuity_cookie=? AND status='complete' AND technical_status='passed' AND continuity_status='approved' AND editorial_status='approved' ORDER BY created_at DESC LIMIT 1`).get(job.job_id, shot.shot_id, cookie);
-    return { shot_id: shot.shot_id, row: row && row.output_path && existsSync(row.output_path) ? row : null };
+    const row = db.prepare(`SELECT * FROM story_video_open_renders WHERE workspace_id=? AND job_id=? AND shot_id=? AND continuity_cookie=? AND status='complete' AND technical_status='passed' AND continuity_status='approved' AND editorial_status='approved' ORDER BY created_at DESC LIMIT 1`).get(job.workspace_id, job.job_id, shot.shot_id, cookie);
+    if (!row || !row.output_path) return {shot_id:shot.shot_id,row:null};
+    try {
+      const lineage=assertAssemblyReview(db,publicRender(row,job));
+      const root=realpathSync(outputRoot());
+      const path=realpathSync(row.output_path);
+      if (!path.startsWith(root+sep) || !statSync(path).isFile() || statSync(path).size>MAX_VIDEO_BYTES) throw new Error('Invalid reviewed media path.');
+      return {shot_id:shot.shot_id,row,lineage,path};
+    } catch { return {shot_id:shot.shot_id,row:null}; }
   });
+}
+
+// Internal finalization boundary. Expensive FFmpeg and byte-copy work has
+// completed; take a short SQLite transaction only for fresh lineage and writes.
+export function commitOpenVideoMaster(db, originalJob, entries, receipt, masterPath) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const job=getStoryVideoJob(db,originalJob.job_id);
+    const continuity=createContinuityCookie(originalJob);
+    if (!job || job.workspace_id!==originalJob.workspace_id ||
+        job.source_revision_id!==originalJob.source_revision_id ||
+        createContinuityCookie(job).value!==continuity.value ||
+        !['preview_validated','validated'].includes(job.status)) {
+      throw Object.assign(new Error('Story revision changed during assembly.'),{code:'RENDER_LINEAGE_MISMATCH'});
+    }
+    const fresh=latestApprovedShotFiles(db,job);
+    if (!entries.length || fresh.length!==entries.length || fresh.some((item,index)=>
+      !item.row || !entries[index].row || item.shot_id!==entries[index].shot_id ||
+      hashJson(item.lineage)!==hashJson(entries[index].lineage) ||
+      entries[index].copied_sha256!==item.lineage.output_sha256)) {
+      throw Object.assign(new Error('Parent review changed during assembly.'),{code:'RENDER_LINEAGE_MISMATCH'});
+    }
+    if (receipt.job_id!==job.job_id || receipt.workspace_id!==job.workspace_id ||
+        receipt.continuity_cookie!==continuity.value || receipt.shot_id!=='__master__' ||
+        receipt.authority_granted!==false || receipt.release_ready!==false ||
+        hashJson(receipt.parent_renders)!==hashJson(fresh.map(item=>item.lineage))) {
+      throw Object.assign(new Error('Master receipt does not match current lineage.'),{code:'RENDER_LINEAGE_MISMATCH'});
+    }
+    const renderId=receipt.render_id, outputSha=receipt.output_sha256, now=receipt.created_at;
+    const proof={value:receipt.proof_cookie};
+    db.prepare(`INSERT INTO story_video_open_renders (
+      render_id,job_id,workspace_id,shot_id,continuity_cookie,proof_cookie,status,renderer,workflow_sha256,model_id,output_path,output_sha256,
+      technical_status,continuity_status,editorial_status,receipt_json,failure_json,created_at,updated_at
+    ) VALUES (?,?,?,?,?,?,'complete',?,?,?,?,?,'passed','approved','pending',?,'{}',?,?)`).run(
+      renderId, job.job_id, job.workspace_id, '__master__', continuity.value, proof.value, `${RENDERER}+ffmpeg`, hashJson(entries.map(item => item.row.output_sha256)), modelConfig().id,
+      masterPath, outputSha, JSON.stringify(receipt), now, now
+    );
+    recordZeroCostLedger(db, job, renderId, '__master__', 'zero_local_ffmpeg_assembly', receipt.zero_cost);
+    log(db, { workspace_id: job.workspace_id, mode: 'video_engine', event_type: 'video.open_master.completed', payload: { job_id: job.job_id, render_id: renderId, continuity_cookie: continuity.value, proof_cookie: proof.value, output_sha256: outputSha, shot_count: entries.length, release_ready: false } });
+    const assembled=getOpenVideoRender(db,renderId);
+    const ledger=recordMasterAssembly(db,assembled);
+    db.exec('COMMIT');
+    return {...assembled,ledger};
+  } catch(error) { db.exec('ROLLBACK'); throw error; }
 }
 
 export function assembleOpenVideoMaster(db, jobId) {
   ensureOpenVideoRendererSchema(db);
+  ensureVideoRenderLedgerSchema(db);
   const job = getStoryVideoJob(db, jobId);
   assertJobReady(job);
   assertMediaTooling();
@@ -849,7 +912,12 @@ export function assembleOpenVideoMaster(db, jobId) {
     for (let index = 0; index < entries.length; index += 1) {
       const target = join(work, `shot-${String(index + 1).padStart(2, '0')}.mp4`);
       const filter = `scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease,pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2,fps=${DEFAULT_FPS}`;
-      const result = spawnSync(ffmpegBinary(), ['-y', '-v', 'error', '-i', entries[index].row.output_path, '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000', '-map', '0:v:0', '-map', '1:a:0', '-vf', filter, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', target], { encoding: 'utf8' });
+      const verifiedSource=join(work, `source-${index}.mp4`);
+      const bytes=readFileSync(entries[index].path);
+      if (!bytes.length || bytes.length>MAX_VIDEO_BYTES || hashBytes(bytes)!==entries[index].row.output_sha256) throw Object.assign(new Error('Reviewed media bytes changed.'),{code:'RENDER_ARTIFACT_CONFLICT'});
+      writeFileSync(verifiedSource, bytes, {flag:'wx'});
+      entries[index].copied_sha256=hashBytes(bytes);
+      const result = spawnSync(ffmpegBinary(), ['-y', '-v', 'error', '-i', verifiedSource, '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000', '-map', '0:v:0', '-map', '1:a:0', '-vf', filter, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', target], { encoding: 'utf8' });
       if (result.error || result.status !== 0) throw Object.assign(new Error('Shot normalization failed.'), { code: 'OPEN_RENDER_ASSEMBLY_NORMALIZE_FAILED' });
       normalized.push(target);
     }
@@ -858,14 +926,14 @@ export function assembleOpenVideoMaster(db, jobId) {
     const dir = join(outputRoot(), job.workspace_id, job.job_id);
     mkdirSync(dir, { recursive: true });
     const continuity = createContinuityCookie(job);
-    const masterPath = join(dir, `master-${continuity.value}.mp4`);
-    const concat = spawnSync(ffmpegBinary(), ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', '-movflags', '+faststart', masterPath], { encoding: 'utf8' });
+    const renderId = `open_master_${randomUUID()}`;
+    const masterPath = join(dir, `master-${continuity.value}-${renderId}.mp4`);
+    const concat = spawnSync(ffmpegBinary(), ['-n', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', '-movflags', '+faststart', masterPath], { encoding: 'utf8' });
     if (concat.error || concat.status !== 0) throw Object.assign(new Error('Master assembly failed.'), { code: 'OPEN_RENDER_ASSEMBLY_FAILED' });
     const mediaProbe = probeMedia(masterPath);
     const bytes = readFileSync(masterPath);
     const outputSha = hashBytes(bytes);
     const proof = createProofCookie(job, { evidence_class: 'assembled_open_weight_picture_lock', output_sha256: outputSha, renderer: `${RENDERER}+ffmpeg`, media_probe: mediaProbe });
-    const renderId = `open_master_${randomUUID()}`;
     const now = Date.now();
     const receipt = {
       schema_version: '2.0.0',
@@ -880,6 +948,7 @@ export function assembleOpenVideoMaster(db, jobId) {
       output_sha256: outputSha,
       media_probe: mediaProbe,
       shot_count: entries.length,
+      parent_renders: entries.map(item=>item.lineage),
       vendor_credit_required: false,
       zero_cost: { policy_enforced: true, cost_class: 'zero_local_ffmpeg_assembly', billing_verified: false, attested: entries.every(item => JSON.parse(item.row.receipt_json || '{}').zero_cost?.attested === true) },
       picture_lock: true,
@@ -889,16 +958,7 @@ export function assembleOpenVideoMaster(db, jobId) {
       authority_granted: false,
       created_at: now
     };
-    db.prepare(`INSERT INTO story_video_open_renders (
-      render_id,job_id,workspace_id,shot_id,continuity_cookie,proof_cookie,status,renderer,workflow_sha256,model_id,output_path,output_sha256,
-      technical_status,continuity_status,editorial_status,receipt_json,failure_json,created_at,updated_at
-    ) VALUES (?,?,?,?,?,?,'complete',?,?,?,?,?,'passed','approved','pending',?,'{}',?,?)`).run(
-      renderId, job.job_id, job.workspace_id, '__master__', continuity.value, proof.value, `${RENDERER}+ffmpeg`, hashJson(entries.map(item => item.row.output_sha256)), modelConfig().id,
-      masterPath, outputSha, JSON.stringify(receipt), now, now
-    );
-    recordZeroCostLedger(db, job, renderId, '__master__', 'zero_local_ffmpeg_assembly', receipt.zero_cost);
-    log(db, { workspace_id: job.workspace_id, mode: 'video_engine', event_type: 'video.open_master.completed', payload: { job_id: job.job_id, render_id: renderId, continuity_cookie: continuity.value, proof_cookie: proof.value, output_sha256: outputSha, shot_count: entries.length, release_ready: false } });
-    return getOpenVideoRender(db, renderId);
+    return commitOpenVideoMaster(db, job, entries, receipt, masterPath);
   } catch (error) {
     const failure = recordFailure(db, job, { failure_class: error.code || 'OPEN_RENDER_ASSEMBLY_FAILED', message: safeMessage(error, 'Open video assembly failed.') });
     error.failure_receipts = [failure];
