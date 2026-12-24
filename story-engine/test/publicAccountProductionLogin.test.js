@@ -135,3 +135,82 @@ test('public account login stays disabled until explicitly enabled, then uses ve
     }
   }
 });
+
+test('anonymous email code requests pass only the exact enabled paths and enforce provider, origin and verified session gates', async()=>{
+  const keys=[...Object.keys(config),'STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW'];
+  const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+  const db=new DatabaseSync(':memory:');
+  try {
+    Object.assign(process.env,config);
+    delete process.env.STORYENGINE_PUBLIC_AUTH_LOCAL_PREVIEW;
+    configureSessionStore(db);
+    const router=createRouter({maxBodyBytes:4096});
+    router.use('/api',requestContext);
+    router.use('/api',(req,res,next)=>{req.db=db;next();});
+    router.use('/api',(req,res,next)=>isPublicAccountLogin(req,new URL(req.url,'http://localhost').pathname)?next():requireAuth(req,res,next));
+    router.use('/api',(req,res,next)=>isPublicAccountLogin(req,new URL(req.url,'http://localhost').pathname)?next():enforceWorkspaceAccess(req,res,next));
+    router.get('/api/private',(_req,res)=>{res.writeHead(200);res.end('authorized');});
+    let requested=0, verified=0;
+    const tenant='supabase:123e4567-e89b-42d3-a456-426614174000', email='code-creator@example.test';
+    authSessionRoutes(router,{db,requestCode:async address=>{assert.equal(address,email);requested++;return false;},verifyCode:async(address,code)=>{
+      verified++; if(address!==email||code!=='123456')return null;
+      return {actor_id:tenant,tenant_id:tenant,role:'creator',principal_type:'human',workspace_ids:[]};
+    }});
+    const headers={host:'storyengine.jussco.company',origin:canonical,'content-type':'application/json','sec-fetch-site':'same-origin'};
+    const start='/api/auth/public-account/request-code', verify='/api/auth/public-account/verify-code';
+    const call=(method,path,head=headers,body={email,code:'123456'})=>dispatch(router,method,path,head,body);
+    delete process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN;
+    assert.equal((await call('POST',start)).status,401);
+    assert.equal((await call('POST',verify)).status,401);
+    process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN='enabled';
+    assert.equal(isPublicAccountLogin({method:'GET'},start),false);
+    assert.equal(isPublicAccountLogin({method:'POST'},start+'/extra'),false);
+    assert.equal((await call('POST',start+'/extra')).status,404);
+    assert.equal((await call('GET','/api/private')).status,401);
+    for(const route of [start,verify]) {
+      assert.equal((await call('POST',route,{...headers,origin:'https://attacker.example'})).status,403);
+      assert.equal((await call('POST',route,{...headers,'x-api-key':'forbidden'})).status,403);
+      assert.equal((await call('POST',route,{...headers,'content-type':'text/plain'})).status,403);
+      delete process.env.STORYENGINE_SUPABASE_PUBLISHABLE_KEY;
+      assert.equal((await call('POST',route)).status,403);
+      process.env.STORYENGINE_SUPABASE_PUBLISHABLE_KEY=config.STORYENGINE_SUPABASE_PUBLISHABLE_KEY;
+    }
+    assert.equal(requested,0);assert.equal(verified,0);
+    const request=await call('POST',start,headers,{email});
+    assert.equal(request.status,202);
+    assert.deepEqual(JSON.parse(request.body),{accepted:true});
+    assert.equal(request.headers['set-cookie'],undefined);
+    assert.equal(request.headers['cache-control'],'no-store');
+    assert.equal(requested,1);
+    const bad=await call('POST',verify,headers,{email,code:'000000'});
+    assert.equal(bad.status,401);assert.equal(bad.headers['set-cookie'],undefined);
+    const good=await call('POST',verify,headers,{email,code:'123456',role:'administrator',tenant_id:'founder'});
+    assert.equal(good.status,201);assert.equal(verified,2);
+    assert.match(good.headers['set-cookie'],/HttpOnly; SameSite=Strict; Max-Age=\d+; Secure/);
+    const receipt=JSON.parse(good.body);
+    assert.deepEqual(Object.keys(receipt).sort(),['authenticated','session_id']);
+    assert.equal(receipt.authenticated,true);
+    assert.match(receipt.session_id,/^session_[0-9a-f-]{36}$/);
+    assert.ok(!good.headers['set-cookie'].includes(receipt.session_id),'receipt is not the cookie token');
+    const me=await call('GET','/api/auth/me',{cookie:good.headers['set-cookie'].split(';')[0]});
+    const snapshot=JSON.parse(me.body).session;
+    assert.equal(me.status,200);assert.equal(snapshot.role,'creator');
+    assert.equal(snapshot.tenant_id,tenant);
+    assert.equal(snapshot.session_id,receipt.session_id);
+    assert.equal(snapshot.auth_type,'session');
+    assert.equal(snapshot.principal_type,'human');
+    const second=await call('POST',verify,headers,{email,code:'123456'});
+    assert.equal(second.status,201);
+    const secondReceipt=JSON.parse(second.body);
+    assert.notEqual(secondReceipt.session_id,receipt.session_id);
+    const oldSnapshot=await call('GET','/api/auth/me',{cookie:good.headers['set-cookie'].split(';')[0]});
+    assert.notEqual(JSON.parse(oldSnapshot.body).session.session_id,secondReceipt.session_id,'stale cookie cannot match a new receipt');
+    const newSnapshot=await call('GET','/api/auth/me',{cookie:second.headers['set-cookie'].split(';')[0]});
+    assert.equal(JSON.parse(newSnapshot.body).session.session_id,secondReceipt.session_id);
+    delete process.env.STORYENGINE_PUBLIC_ACCOUNT_LOGIN;
+    assert.equal((await call('GET','/api/auth/me',{cookie:good.headers['set-cookie'].split(';')[0]})).status,401);
+  }finally{
+    db.close();
+    for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  }
+});
