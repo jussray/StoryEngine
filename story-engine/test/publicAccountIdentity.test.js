@@ -58,7 +58,7 @@ test('password exchange verifies the issued token on the configured project and 
       return Response.json({access_token:'synthetic-token', refresh_token:'not-returned', user:{id:'untrusted'}});
     }
     assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
-    return Response.json({id, email_confirmed_at:'2026-12-07T00:00:00Z', is_anonymous:false, factors:[]});
+    return Response.json({id, email:'reader@example.test', email_confirmed_at:'2026-12-07T00:00:00Z', is_anonymous:false, factors:[]});
   }});
   assert.deepEqual(calls, [env.SUPABASE_URL + '/auth/v1/token?grant_type=password', env.SUPABASE_URL + '/auth/v1/user', env.SUPABASE_URL + '/auth/v1/logout?scope=local']);
   assert.deepEqual(result, {actor_id:'supabase:' + id, tenant_id:'supabase:' + id, role:'creator', principal_type:'human', workspace_ids:[]});
@@ -80,7 +80,7 @@ test('password exchange never grants identity for provider rejection, unverified
   for (const extra of [{email_confirmed_at:null}, {factors:[{status:'verified'}]}, {factors:{}}]) {
     assert.equal(await authenticatePublicAccountPassword('a@b.test', syntheticPassword(), {env, fetchImpl:async (_url, opts) =>
       opts.method === 'POST' ? Response.json({access_token:'synthetic'}) :
-        Response.json({id, email_confirmed_at:'2026-12-07T00:00:00Z', is_anonymous:false, ...extra})
+        Response.json({id, email:'a@b.test', email_confirmed_at:'2026-12-07T00:00:00Z', is_anonymous:false, ...extra})
     }), null);
   }
 });
@@ -131,7 +131,7 @@ test('temporary provider session is closed even when creator verification fails'
         submittedPassword = JSON.parse(opts.body).password;
         return Response.json({access_token:'synthetic'});
       }
-      if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07', ...invalidUser});
+      if (url.endsWith('/user')) return Response.json({id,email:'a@b.test',is_anonymous:false,email_confirmed_at:'2026-12-07', ...invalidUser});
       assert.equal(opts.headers.Authorization,'Bearer synthetic');
       return new Response(null,{status:204});
     };
@@ -152,7 +152,7 @@ test('failed temporary session cleanup never grants a local creator identity', a
         submittedPassword = JSON.parse(opts.body).password;
         return Response.json({access_token:'synthetic'});
       }
-      if (url.endsWith('/user')) return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07',factors:[]});
+      if (url.endsWith('/user')) return Response.json({id,email:'a@b.test',is_anonymous:false,email_confirmed_at:'2026-12-07',factors:[]});
       if (throws) throw Error('transport unavailable');
       return new Response(null,{status:503});
     };
@@ -174,7 +174,7 @@ test('Chief pattern: code request never creates an account; verify maps confirme
       assert.deepEqual(JSON.parse(opts.body), {email: 'a@b.test', token: '123456', type: 'email'});
       return Response.json({access_token: 'synthetic-token'});
     }
-    if (url.endsWith('/auth/v1/user')) return Response.json({id, is_anonymous: false, email_confirmed_at: '2026-12-07'});
+    if (url.endsWith('/auth/v1/user')) return Response.json({id, email:'a@b.test', is_anonymous: false, email_confirmed_at: '2026-12-07'});
     assert.equal(url, env.SUPABASE_URL + '/auth/v1/logout?scope=local');
     assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
     return new Response(null, {status:204});
@@ -198,7 +198,7 @@ test('code exchange refuses additional factors and requires scoped upstream sess
     const identity=await verifyPublicAccountCode('a@b.test','123456',{env,fetchImpl:async (url,opts)=>{
       calls.push(url);
       if(url.endsWith('/auth/v1/verify'))return Response.json({access_token:'synthetic-token'});
-      if(url.endsWith('/auth/v1/user'))return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07',...fixture.user});
+      if(url.endsWith('/auth/v1/user'))return Response.json({id,email:'a@b.test',is_anonymous:false,email_confirmed_at:'2026-12-07',...fixture.user});
       assert.equal(opts.headers.Authorization,'Bearer synthetic-token');
       if(fixture.cleanup==='throw')throw Error('fixture logout error');
       return new Response(null,{status:fixture.cleanup});
@@ -207,3 +207,42 @@ test('code exchange refuses additional factors and requires scoped upstream sess
     assert.deepEqual(calls,['/auth/v1/verify','/auth/v1/user','/auth/v1/logout?scope=local'].map(path=>env.SUPABASE_URL+path));
   }
 });
+
+for (const flow of ['password','code']) {
+  test(flow + ' rejects a confirmed provider identity whose email differs or is missing', async () => {
+    for (const email of ['another@example.test', undefined, 'not-an-email']) {
+      const calls=[];
+      const fetchImpl=async (url,opts)=>{
+        calls.push(url);
+        if(url.endsWith('grant_type=password') || url.endsWith('/auth/v1/verify'))
+          return Response.json({access_token:'synthetic-receipt-token'});
+        if(url.endsWith('/auth/v1/user'))
+          return Response.json({id,email,is_anonymous:false,email_confirmed_at:'2026-12-07T00:00:00Z',factors:[]});
+        assert.equal(opts.headers.Authorization,'Bearer synthetic-receipt-token');
+        return new Response(null,{status:204});
+      };
+      const identity=flow==='password'
+        ? await authenticatePublicAccountPassword('qa@example.test',syntheticPassword(),{env,fetchImpl})
+        : await verifyPublicAccountCode('qa@example.test','123456',{env,fetchImpl});
+      assert.equal(identity,null);
+      assert.equal(calls.at(-1),env.SUPABASE_URL + '/auth/v1/logout?scope=local');
+    }
+  });
+  test(flow + ' permits a case-normalized matching verified provider email and cleans its temporary session', async () => {
+    const calls=[];
+    const fetchImpl=async(url,opts)=>{
+      calls.push(url);
+      if(url.endsWith('grant_type=password') || url.endsWith('/auth/v1/verify'))
+        return Response.json({access_token:'synthetic-receipt-token'});
+      if(url.endsWith('/auth/v1/user'))
+        return Response.json({id,email:'qa@example.test',is_anonymous:false,email_confirmed_at:'2026-12-07T00:00:00Z',factors:[]});
+      assert.equal(opts.headers.Authorization,'Bearer synthetic-receipt-token');
+      return new Response(null,{status:204});
+    };
+    const identity=flow==='password'
+      ? await authenticatePublicAccountPassword(' QA@example.test ',syntheticPassword(),{env,fetchImpl})
+      : await verifyPublicAccountCode(' QA@example.test ','123456',{env,fetchImpl});
+    assert.equal(identity?.actor_id,'supabase:'+id);
+    assert.equal(calls.at(-1),env.SUPABASE_URL + '/auth/v1/logout?scope=local');
+  });
+}
