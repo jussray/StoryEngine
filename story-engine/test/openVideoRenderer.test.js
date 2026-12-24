@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { compileComfyWorkflow, probeOpenVideoRenderer } from '../lib/openVideoRenderer.js';
+import { compileComfyWorkflow, probeOpenVideoRenderer, submitOpenVideoShot } from '../lib/openVideoRenderer.js';
 import { createContinuityCookie } from '../lib/videoContinuity.js';
 
 function fixtureJob() {
@@ -163,4 +163,31 @@ test('zero-cost probe refuses paid credentials and paid endpoints before network
     assert.ok(status.blockers.some(b => b.code === 'ZERO_COST_PAID_ENDPOINT'));
     assert.equal(calls, 0);
   } finally { globalThis.fetch = originalFetch; restoreEnv(previous); }
+});
+
+test('model filename overrides cannot inherit the reviewed manifest license', async () => {
+  const names = ['LEEVIZE_COMFYUI_URL','COMFYUI_URL','LEEVIZE_MODEL_ID','LEEVIZE_MODEL_LICENSE_STATUS','LEEVIZE_WAN_MODEL','LEEVIZE_WAN_TEXT_ENCODER','LEEVIZE_WAN_VAE'];
+  const previous = captureEnv(names);
+  try {
+    for (const name of names) delete process.env[name];
+    process.env.LEEVIZE_MODEL_LICENSE_STATUS = 'verified-commercial';
+    const baseline = await probeOpenVideoRenderer();
+    assert.deepEqual(baseline.model.supports, ['image-to-video']);
+    assert.equal(baseline.model.weight_bytes_verified, false);
+    for (const name of names.slice(-3)) {
+      process.env[name] = 'unreviewed.safetensors';
+      const status = await probeOpenVideoRenderer();
+      assert.equal(status.model.commercial_use_allowed, false);
+      assert.ok(status.blockers.some(b => b.code === 'BLOCKED_LICENSE_REVIEW'));
+      delete process.env[name];
+    }
+    process.env.LEEVIZE_WAN_MODEL = 'wan2.2_ti2v_5B_fp16.safetensors';
+    assert.equal((await probeOpenVideoRenderer()).model.commercial_use_allowed, true);
+  } finally { restoreEnv(previous); }
+});
+
+test('unsupported render modes stop before database or provider calls', async () => {
+  for (const render_mode of ['text-to-video','unknown']) {
+    await assert.rejects(submitOpenVideoShot(null,'job','shot',{render_mode}), {code:'OPEN_RENDER_MODE_UNSUPPORTED'});
+  }
 });

@@ -39,6 +39,7 @@ import {
   pollOpenVideoRender,
   probeOpenVideoRenderer,
   reviewOpenVideoRender,
+  requireOpenVideoMode,
   submitOpenVideoShot
 } from '../lib/openVideoRenderer.js';
 import {
@@ -291,6 +292,7 @@ export default function videoEngineRoutes(router, db) {
       if (!requireWorkspaceAccess(req, res, job.workspace_id)) return;
       const shotId = String(req.body?.shot_id || '').trim();
       if (!shotId) return json(res, 400, { error: 'shot_id is required.' });
+      requireOpenVideoMode(req.body?.render_mode);
       ensureStoryVideoContinuityGate(db, req.params.job_id);
       attempt = beginRenderAttempt(db, { job, shot_id: shotId, input: req.body || {} });
       const submitted = await submitOpenVideoShot(db, req.params.job_id, shotId, req.body || {});

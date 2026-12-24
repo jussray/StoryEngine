@@ -39,7 +39,7 @@ Export a ComfyUI workflow in API format and replace the values that LEEVIZE owns
 
 The renderer recursively replaces tokens before submitting the workflow. The model graph therefore remains replaceable while the shot contract remains authoritative.
 
-For Wan-family use, start from the current official ComfyUI Wan image-to-video or text-to-video workflow, export its API form, then bind these tokens to the prompt, seed, dimensions and frame-length inputs. Do not assume a model is commercially usable merely because weights are downloadable; preserve the explicit license gate.
+The checked-in Wan adapter implements image-to-video only and requires a canonical reference image. Text-to-video is a separate adapter candidate, not admitted by this route. Match the official image-to-video API graph and bound prompt, seed, dimensions and frame-length inputs. Model filename overrides must exactly match the manifest; matching names and an explicit license status do not verify immutable model bytes or confer production activation.
 
 ## Continuity and proof cookies
 
@@ -78,7 +78,7 @@ This section extends the existing ComfyUI and LEEVIZE contracts. It is a specifi
 
 | Mode | Candidate path | Evidence state |
 | --- | --- | --- |
-| Text-to-video | Existing Wan 2.2 TI2V-5B workflow | Source implementation; live render unverified here |
+| Text-to-video | Separate reviewed graph and admission contract required | Not implemented; rejected by current renderer |
 | Image-to-video | Existing Wan 2.2 TI2V-5B workflow with authorized reference | Source implementation; live render unverified here |
 | Text-to-image | Separate versioned ComfyUI image workflow and reviewed image model | Specified |
 | Image-to-image | Separate versioned image workflow and authorized input | Specified |

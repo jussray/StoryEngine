@@ -139,24 +139,28 @@ function modelConfig() {
   const manifest = modelManifest();
   const requestedId = text(process.env.LEEVIZE_MODEL_ID, manifest.default_model_id);
   const entry = (manifest.models || []).find(item => item.id === requestedId);
-  if (!entry) {
-    return {
-      id: requestedId,
-      verified: false,
-      license: null,
-      commercial_use_allowed: false,
-      diffusion_model: text(process.env.LEEVIZE_WAN_MODEL),
-      text_encoder: text(process.env.LEEVIZE_WAN_TEXT_ENCODER),
-      vae: text(process.env.LEEVIZE_WAN_VAE)
-    };
-  }
+  if (!entry) return { id: requestedId, verified: false, license: null, commercial_use_allowed: false, supports: [], weight_bytes_verified: false };
+  const overrides = [
+    ['LEEVIZE_WAN_MODEL', 'diffusion_model'],
+    ['LEEVIZE_WAN_TEXT_ENCODER', 'text_encoder'],
+    ['LEEVIZE_WAN_VAE', 'vae']
+  ];
+  const identityMatches = overrides.every(([envName, field]) =>
+    !text(process.env[envName]) || text(process.env[envName]) === entry[field]);
   return {
     ...entry,
-    verified: entry.commercial_use_allowed === true && Boolean(text(entry.license)) && text(process.env.LEEVIZE_MODEL_LICENSE_STATUS) === 'verified-commercial',
-    diffusion_model: text(process.env.LEEVIZE_WAN_MODEL, entry.diffusion_model),
-    text_encoder: text(process.env.LEEVIZE_WAN_TEXT_ENCODER, entry.text_encoder),
-    vae: text(process.env.LEEVIZE_WAN_VAE, entry.vae)
+    commercial_use_allowed: identityMatches && entry.commercial_use_allowed === true,
+    verified: identityMatches && entry.commercial_use_allowed === true &&
+      Boolean(text(entry.license)) && text(process.env.LEEVIZE_MODEL_LICENSE_STATUS) === 'verified-commercial',
+    weight_bytes_verified: false
   };
+}
+
+export function requireOpenVideoMode(mode = 'image-to-video') {
+  if (mode !== 'image-to-video') {
+    throw costError('OPEN_RENDER_MODE_UNSUPPORTED', 'This renderer currently supports image-to-video only.');
+  }
+  return mode;
 }
 
 function outputRoot() {
@@ -369,7 +373,7 @@ export async function probeOpenVideoRenderer() {
     paid_fallback_authoritative: false,
     zero_cost: { ...attestation, attested: !blockers.some(b => b.id.startsWith('COST-')) && Boolean(base), billing_verified: false },
     workflow_sha256: workflowSha,
-    model: { id: model.id, license: model.license || null, commercial_use_allowed: model.commercial_use_allowed === true },
+    model: { id: model.id, license: model.license || null, commercial_use_allowed: model.commercial_use_allowed === true, supports: model.supports, weight_bytes_verified: false },
     runtime: stats ? { devices: Array.isArray(stats.devices) ? stats.devices.map(device => ({ name: text(device?.name, 'GPU'), type: text(device?.type, 'unknown'), vram_total: Number(device?.vram_total || 0) })) : [] } : null,
     blockers,
     blocker: blockers[0]?.code || null,
@@ -553,6 +557,7 @@ function assertRendererReady(status) {
 }
 
 export async function submitOpenVideoShot(db, jobId, shotId, options = {}) {
+  requireOpenVideoMode(options.render_mode);
   ensureOpenVideoRendererSchema(db);
   assertZeroCostOptions(options);
   const job = getStoryVideoJob(db, jobId);
@@ -611,10 +616,11 @@ export async function submitOpenVideoShot(db, jobId, shotId, options = {}) {
     shot_id: shotId,
     renderer: RENDERER,
     execution_class: 'self_hosted_open_weight',
+    render_mode: 'image-to-video',
     zero_cost: { ...status.zero_cost, policy_enforced: true, billing_verified: false },
     vendor_credit_required: false,
     paid_fallback_authoritative: false,
-    model: { id: model.id, license: model.license, commercial_use_allowed: model.commercial_use_allowed === true },
+    model: { id: model.id, license: model.license, commercial_use_allowed: model.commercial_use_allowed === true, supports: model.supports, weight_bytes_verified: false },
     workflow_sha256,
     seed: seedFor(continuity.value, shotId, attempt),
     reference_sha256: reference.sha256,
