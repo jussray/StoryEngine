@@ -53,6 +53,12 @@ export function normalizePublicAccountLoginEmail(email) {
   return address.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(address) ? address : null;
 }
 
+// A confirmed token alone is not an account match for an email-bound exchange.
+function matchesRequestedEmail(user, address) {
+  const providerEmail = normalizePublicAccountLoginEmail(user?.email);
+  return providerEmail !== null && providerEmail.toLowerCase() === address.toLowerCase();
+}
+
 export async function authenticatePublicAccountPassword(email, password, {env = process.env, fetchImpl = globalThis.fetch} = {}) {
   const target = resolvePublicAuthTarget(env);
   const address = normalizePublicAccountLoginEmail(email);
@@ -74,7 +80,7 @@ export async function authenticatePublicAccountPassword(email, password, {env = 
     const user = await readConfirmedUser(accessToken, target, fetchImpl);
     // Do not exchange a password-only login for a local identity if the
     // provider reports additional factors; that requires a separate flow.
-    if (!user || (user.factors !== undefined && (!Array.isArray(user.factors) || user.factors.length !== 0))) return null;
+    if (!user || !matchesRequestedEmail(user, address) || (user.factors !== undefined && (!Array.isArray(user.factors) || user.factors.length !== 0))) return null;
     identity = creatorIdentity(user);
   } catch {
     identity = null;
@@ -153,7 +159,7 @@ export async function verifyPublicAccountCode(email, code, {env = process.env, f
     accessToken = issued.access_token;
     const user = await readConfirmedUser(accessToken, target, fetchImpl);
     // Match the password flow: a provider MFA factor requires a separate verified flow.
-    if (!user || (user.factors !== undefined && (!Array.isArray(user.factors) || user.factors.length !== 0))) return null;
+    if (!user || !matchesRequestedEmail(user, address) || (user.factors !== undefined && (!Array.isArray(user.factors) || user.factors.length !== 0))) return null;
     identity = creatorIdentity(user);
   } catch {
     identity = null;
