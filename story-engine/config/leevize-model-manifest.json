@@ -13,7 +13,8 @@
       "diffusion_model": "wan2.2_ti2v_5B_fp16.safetensors",
       "text_encoder": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
       "vae": "wan2.2_vae.safetensors",
-      "supports": ["text-to-video", "image-to-video"],
+      "supports": ["image-to-video"],
+      "weight_identity": "filename-only; immutable weight-byte evidence not yet established",
       "runtime_truth": "Presence in this manifest verifies the intended model/license contract only. Production readiness still requires live ComfyUI node and model-file evidence."
     }
   ]
