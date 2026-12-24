@@ -15,6 +15,9 @@ import {
 } from '../lib/securityContext.js';
 
 const LOCAL_LOGIN = '/api/auth/public-account/login';
+const REQUEST_CODE = '/api/auth/public-account/request-code';
+const VERIFY_CODE = '/api/auth/public-account/verify-code';
+const PUBLIC_ACCOUNT_LOGIN_PATHS = new Set([LOCAL_LOGIN, REQUEST_CODE, VERIFY_CODE]);
 const PRODUCTION_ORIGIN = 'https://storyengine.jussco.company';
 const PUBLIC_HOSTS = new Set(['storyengine.jussco.company','story-engine-production-1e6b.up.railway.app']);
 
@@ -26,7 +29,7 @@ export function isPublicAccountFrontdoorRequest(req) {
 }
 
 export function isPublicAccountLogin(req, pathname) {
-  return req.method === 'POST' && pathname === LOCAL_LOGIN &&
+  return req.method === 'POST' && PUBLIC_ACCOUNT_LOGIN_PATHS.has(pathname) &&
     (publicAccountLocalPreviewEnabled() || publicAccountLoginEnabled());
 }
 
@@ -106,20 +109,21 @@ export default function authSessionRoutes(router, { authenticate = authenticateP
     if (!allowAttempt(req.body?.email)) { json(res, 429, {error:'too_many_attempts'}); return false; }
     return true;
   };
-  router.post('/api/auth/public-account/request-code', async (req, res) => {
+  router.post(REQUEST_CODE, async (req, res) => {
     if (!codeGate(req, res)) return;
     // Always 202: never reveal whether the account exists.
     await requestCode(req.body?.email).catch(() => false);
-    return json(res, 202, {code_sent: true});
+    return json(res, 202, {accepted: true});
   });
-  router.post('/api/auth/public-account/verify-code', async (req, res) => {
+  router.post(VERIFY_CODE, async (req, res) => {
     if (!codeGate(req, res)) return;
     try {
       const identity = await verifyCode(req.body?.email, req.body?.code);
       if (!identity) return json(res, 401, {error:'invalid_sign_in'});
       const session = issueSession({...identity, type: publicAccountLocalPreviewEnabled() ? 'public_account_local_preview' : 'public_account'});
       res.setHeader('Set-Cookie', sessionCookie(session.token, session.max_age_seconds));
-      return json(res, 201, {authenticated:true});
+      // session_id is a non-authorizing receipt already used by /api/auth/me. Never expose the cookie token.
+      return json(res, 201, {authenticated:true, session_id:session.session_id});
     } catch { return json(res, 503, {error:'public_account_auth_unavailable'}); }
   });
 

@@ -138,6 +138,8 @@ export async function verifyPublicAccountCode(email, code, {env = process.env, f
   const target = resolvePublicAuthTarget(env);
   const address = normalizePublicAccountLoginEmail(email);
   if (!target || !address || typeof code !== 'string' || !/^\d{6,8}$/.test(code)) return null;
+  let accessToken;
+  let identity = null;
   try {
     const response = await fetchImpl(target.origin + '/auth/v1/verify', {
       method: 'POST',
@@ -148,7 +150,27 @@ export async function verifyPublicAccountCode(email, code, {env = process.env, f
     if (!response.ok) return null;
     const issued = await response.json();
     if (typeof issued?.access_token !== 'string' || !issued.access_token || issued.access_token.length > 8192 || /\s/.test(issued.access_token)) return null;
-    const user = await readConfirmedUser(issued.access_token, target, fetchImpl);
-    return user ? creatorIdentity(user) : null;
-  } catch { return null; }
+    accessToken = issued.access_token;
+    const user = await readConfirmedUser(accessToken, target, fetchImpl);
+    // Match the password flow: a provider MFA factor requires a separate verified flow.
+    if (!user || (user.factors !== undefined && (!Array.isArray(user.factors) || user.factors.length !== 0))) return null;
+    identity = creatorIdentity(user);
+  } catch {
+    identity = null;
+  } finally {
+    // Never retain the temporary upstream session or issue a local identity
+    // if its scoped cleanup fails; this must not sign out other devices.
+    if (accessToken) {
+      try {
+        const cleanup = await fetchImpl(target.origin + '/auth/v1/logout?scope=local', {
+          method: 'POST',
+          headers: {apikey: target.key, Authorization: 'Bearer ' + accessToken},
+          redirect: 'error',
+          signal: AbortSignal.timeout(5000)
+        });
+        if (!cleanup.ok) identity = null;
+      } catch { identity = null; }
+    }
+  }
+  return identity;
 }
