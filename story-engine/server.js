@@ -23,6 +23,7 @@ import authSessionRoutes, { isPublicAccountLogin, isPublicAccountFrontdoorReques
 import {isPublicSignupHost, isPublicSignupStart, SIGNUP_PAGE, SIGNUP_CONFIRM, SIGNUP_UNAVAILABLE} from './lib/publicAccountSignup.js';
 import storyRoutes from './routes/story.js';
 import outlineRoutes from './routes/outline.js';
+import bookOsRoutes from './routes/bookOs.js';
 import chapterRoutes from './routes/chapters.js';
 import chapterMaintenanceRoutes from './routes/chapterMaintenance.js';
 import movieRoutes from './routes/movie.js';
@@ -101,6 +102,7 @@ router.use('/api/control-room', enforceOperatorApiBoundary);
 authSessionRoutes(router, {db});
 storyRoutes(router, db);
 outlineRoutes(router, db);
+bookOsRoutes(router, db);
 chapterRoutes(router, db);
 chapterMaintenanceRoutes(router, db);
 movieRoutes(router, db);
