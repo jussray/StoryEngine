@@ -215,6 +215,16 @@
         <button class="login-submit" id="emailLoginBtn" type="submit">Log In <span aria-hidden="true">→</span></button>
         <p class="login-message" id="emailLoginMessage" role="alert" aria-live="polite"></p>
       </form>
+      <form id="codeLoginForm" class="hidden" method="post" action="/api/auth/public-account/verify-code">
+        <label for="codeEmail">Account email for code</label>
+        <div class="login-input-wrap"><input id="codeEmail" name="email" type="email" autocomplete="username" maxlength="254" required /></div>
+        <button type="button" class="login-back" id="sendCodeBtn">Request email code</button>
+        <label for="loginCode">One-time code</label>
+        <div class="login-input-wrap"><input id="loginCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" required /></div>
+        <button class="login-submit" id="verifyCodeBtn" type="submit">Verify code <span aria-hidden="true">→</span></button>
+        <p class="login-message" id="codeLoginMessage" role="status" aria-live="polite"></p>
+      </form>
+      <button type="button" class="login-back hidden" id="codeModeBtn" aria-controls="codeLoginForm" aria-expanded="false">Use email code</button>
       <!-- PUBLIC_ACCOUNT_SIGNUP -->
       <p class="login-footnote" id="accountUnavailable" role="status" tabindex="-1">Account sign-in is temporarily unavailable. Please try again later.</p>
       <button type="button" class="login-back" id="backToPortal">← Back to the storybook</button>
@@ -505,10 +515,78 @@
     const emailMessage = document.getElementById('emailLoginMessage');
     const accountPreview = Boolean(document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-login"]'));
     const accountUnavailable = document.getElementById('accountUnavailable');
+    const codeForm = document.getElementById('codeLoginForm');
+    const codeEmail = document.getElementById('codeEmail');
+    const codeInput = document.getElementById('loginCode');
+    const codeSend = document.getElementById('sendCodeBtn');
+    const codeVerify = document.getElementById('verifyCodeBtn');
+    const codeSwitch = document.getElementById('codeModeBtn');
+    const codeMessage = document.getElementById('codeLoginMessage');
+    const backButton = document.getElementById('backToPortal');
+    let codeMode = false;
+    function setCodeMode(next, focus = false) {
+      codeMode = accountPreview && next;
+      codeInput.value = '';
+      passwordInput.value = '';
+      codeMessage.textContent = '';
+      emailMessage.textContent = '';
+      codeForm.classList.toggle('hidden', !codeMode);
+      emailForm.classList.toggle('hidden', !accountPreview || codeMode);
+      codeSwitch.textContent = codeMode ? 'Use password instead' : 'Use email code';
+      codeSwitch.setAttribute('aria-expanded', String(codeMode));
+      if (focus && accountPreview) (codeMode ? codeEmail : emailInput).focus({preventScroll:true});
+    }
     if (accountPreview) {
       accountUnavailable.classList.add('hidden');
-      emailForm.classList.remove('hidden');
+      codeSwitch.classList.remove('hidden');
+      setCodeMode(false);
     }
+    codeSwitch.addEventListener('click', () => {
+      if (!accountPreview || codeSwitch.disabled) return;
+      if (codeMode) emailInput.value = codeEmail.value;
+      else codeEmail.value = emailInput.value;
+      setCodeMode(!codeMode, true);
+    });
+    function codeBusy(busy) {
+      codeSend.disabled = busy;
+      codeVerify.disabled = busy;
+      codeSwitch.disabled = busy;
+      backButton.disabled = busy;
+      codeEmail.readOnly = busy;
+    }
+    codeEmail.addEventListener('input', () => {codeInput.value = '';codeMessage.textContent = '';});
+    codeSend.addEventListener('click', async () => {
+      if (!accountPreview || !codeMode || codeSend.disabled || !codeEmail.reportValidity()) return;
+      codeInput.value = '';
+      codeBusy(true);
+      codeMessage.textContent = 'Checking your request…';
+      try {
+        await window.L99Auth.requestEmailCode(codeEmail.value);
+        codeMessage.textContent = 'If your confirmed account is eligible, check your email for a code.';
+        codeInput.focus();
+      } catch (error) {
+        codeMessage.textContent = error instanceof TypeError ? 'Email code is unavailable. Try again later.' : error.message;
+      } finally { codeBusy(false); }
+    });
+    codeForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!accountPreview || !codeMode || codeVerify.disabled || !codeForm.reportValidity()) return;
+      const code = codeInput.value;
+      codeInput.value = '';
+      codeBusy(true);
+      codeMessage.textContent = 'Checking your code…';
+      try {
+        const session = await window.L99Auth.signInWithEmailCode(codeEmail.value, code);
+        if (!showCreator(session, true)) {
+          codeMessage.textContent = 'A creator account is required.';
+          return;
+        }
+        window.scrollTo({top:0,behavior:'instant'});
+      } catch (error) {
+        codeMessage.textContent = error instanceof TypeError ? 'Email code is unavailable. Try again later.' : error.message;
+        codeInput.focus();
+      } finally { codeBusy(false); }
+    });
 
 
     const intentControls = document.getElementById('intentControls');
@@ -553,8 +631,7 @@
       syncStoryMotion();
       guestLogin.classList.add('hidden');
       creatorShell.classList.add('hidden');
-      emailMessage.textContent = '';
-      passwordInput.value = '';
+      setCodeMode(false);
     }
 
     function showLogin(focusAccount = false) {
@@ -563,8 +640,7 @@
       syncStoryMotion();
       guestLogin.classList.remove('hidden');
       creatorShell.classList.add('hidden');
-      emailMessage.textContent = '';
-      passwordInput.value = '';
+      setCodeMode(false);
       if (focusAccount) (accountPreview ? emailInput : accountUnavailable).focus({ preventScroll: true });
     }
 
@@ -602,7 +678,7 @@
       const password = passwordInput.value;
       passwordInput.value = '';
       emailBtn.disabled = true;
-      const backButton = document.getElementById('backToPortal');
+      codeSwitch.disabled = true;
       backButton.disabled = true;
       emailMessage.textContent = 'Checking your account…';
       try {
@@ -617,6 +693,7 @@
         passwordInput.focus();
       } finally {
         emailBtn.disabled = false;
+        codeSwitch.disabled = false;
         backButton.disabled = false;
       }
     });

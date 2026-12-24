@@ -81,6 +81,49 @@
     return session;
   }
 
+  async function postEmailCode(path, body) {
+    if (!document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-login"]')) {
+      throw new Error('Email sign-in is not available here.');
+    }
+    const response = await originalFetch(path, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (response.status === 429) throw new Error('Too many attempts. Wait a minute and try again.');
+    if (response.status === 401) throw new Error('Check your email and one-time code.');
+    return response;
+  }
+
+  async function requestEmailCode(email) {
+    const response = await postEmailCode('/api/auth/public-account/request-code', {email});
+    const payload = await response.json().catch(() => ({}));
+    if (response.status !== 202 || payload.accepted !== true) throw new Error('Email code is unavailable. Try again later.');
+  }
+
+  async function signInWithEmailCode(email, code) {
+    const unverified = () => new Error('A creator session could not be verified.');
+    const validSessionId = id => typeof id === 'string' &&
+      /^session_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+    if (!document.querySelector('meta[name="storyengine-local-account-preview"], meta[name="storyengine-public-account-login"]')) {
+      throw new Error('Email sign-in is not available here.');
+    }
+    // A successful HTTP status or an already-authenticated cookie is not proof
+    // of this code exchange. Match the newly issued receipt to the session readback.
+    const previous = await currentSession();
+    if (previous?.authenticated === true && !validSessionId(previous.session?.session_id)) throw unverified();
+    const response = await postEmailCode('/api/auth/public-account/verify-code', {email, code});
+    if (response.status !== 201) throw new Error('Email code is unavailable. Try again later.');
+    const receipt = await response.json().catch(() => null);
+    if (receipt?.authenticated !== true || !validSessionId(receipt.session_id) ||
+        receipt.session_id === previous?.session?.session_id) throw unverified();
+    const session = await currentSession();
+    if (session?.authenticated !== true || session.session?.role !== 'creator' ||
+        session.session?.auth_type !== 'session' || session.session?.principal_type !== 'human' ||
+        session.session?.session_id !== receipt.session_id) throw unverified();
+    sessionPromise = Promise.resolve(session);
+    return session;
+  }
+
   function ensureSession() {
     if (!sessionPromise) {
       sessionPromise = establishSession().catch(error => {
@@ -95,6 +138,8 @@
     ensureSession,
     signInWithAccessKey,
     signInWithEmail,
+    requestEmailCode,
+    signInWithEmailCode,
     signInWithKey: signInWithAccessKey,
     currentSession,
     async logout() {

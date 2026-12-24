@@ -174,9 +174,36 @@ test('Chief pattern: code request never creates an account; verify maps confirme
       assert.deepEqual(JSON.parse(opts.body), {email: 'a@b.test', token: '123456', type: 'email'});
       return Response.json({access_token: 'synthetic-token'});
     }
-    return Response.json({id, is_anonymous: false, email_confirmed_at: '2026-12-07'});
+    if (url.endsWith('/auth/v1/user')) return Response.json({id, is_anonymous: false, email_confirmed_at: '2026-12-07'});
+    assert.equal(url, env.SUPABASE_URL + '/auth/v1/logout?scope=local');
+    assert.equal(opts.headers.Authorization, 'Bearer synthetic-token');
+    return new Response(null, {status:204});
   }});
   assert.equal(identity.role, 'creator');
   assert.equal(await verifyPublicAccountCode('a@b.test', 'bad', {env, fetchImpl: async () => assert.fail('no call')}), null);
   assert.equal(await requestPublicAccountCode('a@b.test', {env: {}, fetchImpl: async () => assert.fail('no call')}), false);
+});
+
+test('code exchange refuses additional factors and requires scoped upstream session cleanup', async () => {
+  const cases = [
+    {user:{factors:[{status:'verified'}]}, cleanup:204},
+    {user:{factors:'unexpected'}, cleanup:204},
+    {user:{is_anonymous:true}, cleanup:204},
+    {user:{email_confirmed_at:null}, cleanup:204},
+    {user:{factors:[]}, cleanup:503},
+    {user:{factors:[]}, cleanup:'throw'}
+  ];
+  for (const fixture of cases) {
+    const calls=[];
+    const identity=await verifyPublicAccountCode('a@b.test','123456',{env,fetchImpl:async (url,opts)=>{
+      calls.push(url);
+      if(url.endsWith('/auth/v1/verify'))return Response.json({access_token:'synthetic-token'});
+      if(url.endsWith('/auth/v1/user'))return Response.json({id,is_anonymous:false,email_confirmed_at:'2026-12-07',...fixture.user});
+      assert.equal(opts.headers.Authorization,'Bearer synthetic-token');
+      if(fixture.cleanup==='throw')throw Error('fixture logout error');
+      return new Response(null,{status:fixture.cleanup});
+    }});
+    assert.equal(identity,null,JSON.stringify(fixture));
+    assert.deepEqual(calls,['/auth/v1/verify','/auth/v1/user','/auth/v1/logout?scope=local'].map(path=>env.SUPABASE_URL+path));
+  }
 });
