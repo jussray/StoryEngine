@@ -112,3 +112,13 @@ Keep Playwright deterministic frame capture for actual HTML/CSS/SVG compositions
 5. Record `specified`, `implemented` and `rendered` separately. Rendered requires actual output, verified media evidence and current continuity; production release and publication are separate founder gates.
 
 Rollback: remove this proposed specification extension to restore the prior documentation; no existing renderer, model selection, deployment, billing or publication behavior is changed by this document.
+
+### Offline artifact observation (source diagnostic only)
+
+From `story-engine` on Linux with FFmpeg, FFprobe, and an anonymous temporary-inode-capable filesystem (otherwise fail closed):
+
+```sh
+node scripts/inspect-render-artifact.mjs --file ./existing-local.mp4 --frames 120 --total-frames 121 --out ./artifact-observation.json
+```
+
+The optional total frame count accounts for explicit model padding; the default is the exact delivery frame count. The diagnostic copies the bounded exact artifact from a held no-follow source descriptor into an anonymous read-only snapshot; every probe/decoder reads that same snapshot, never the mutable caller pathname. It decodes the complete bounded frame envelope and reports downsampled RGB diversity, changed adjacent pairs, a sample digest, and the artifact digest. It does not establish that a depicted action occurred or that motion is authentic. Use `--require-motion` only for fixtures that explicitly require visible variation; still shots remain valid observations. A prior boundary comparison requires all of `--prior-tail`, `--prior-receipt`, and `--prior-receipt-sha256`; the caller supplies exact local bytes, and the declared prior media contract must match. This measures visual difference, not semantic continuity or prior receipt authority. Output files are exclusive-create only. No worker submission, GPU observation, installed/loaded weights attestation, StoryEngine job/release verification, account or publication authority follows from this offline check.
