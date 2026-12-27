@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   PRODUCT_BUILD_DIRECTIVE_CONTRACT,
   productBuildDirectiveHash,
+  productBuildIdempotencyKeyHash,
 } from '../lib/productBuildControl.js';
 
 function buildDirective(suffix = '001') {
@@ -9,6 +10,7 @@ function buildDirective(suffix = '001') {
   const value = {
     contract: PRODUCT_BUILD_DIRECTIVE_CONTRACT,
     directiveId: `build-storyengine-playwright-${suffix}`,
+    idempotencyKey: `build-storyengine-playwright-${suffix}`,
     proposal: {
       proposalId: `chief-storyengine-playwright-${suffix}`,
       proposalHash: 'a'.repeat(64),
@@ -68,7 +70,8 @@ test('dedicated FCR service principal executes one bounded StoryEngine Control R
   expect(response.status()).toBe(200);
   const body = await response.json();
   expect(body.receipt).toMatchObject({
-    contract: 'juss-v10/product-build-receipt@v1',
+    contract: 'juss-v10/product-build-receipt@v2',
+    idempotencyKeyHash: productBuildIdempotencyKeyHash(directive.idempotencyKey),
     directiveHash: directive.directiveHash,
     productControlRoomId: 'storyengine-control-room',
     repository: 'jussray/StoryEngine',
@@ -129,7 +132,7 @@ test('read-only receipt readback is exact, scoped to FCR, and never authorizes a
   const posted = await post.json();
 
   const readbackResponse = await request.get(
-    `/api/control-room/product-build/receipt/${directive.directiveHash}`,
+    `/api/control-room/product-build/receipt/${productBuildIdempotencyKeyHash(directive.idempotencyKey)}/${directive.directiveHash}`,
     { headers: { 'x-api-key': 'playwright-admin-key' } },
   );
   expect(readbackResponse.status()).toBe(200);
@@ -159,14 +162,14 @@ test('read-only receipt readback is exact, scoped to FCR, and never authorizes a
   expect(denied.status()).toBe(403);
 
   const missing = await request.get(
-    `/api/control-room/product-build/receipt/${'f'.repeat(64)}`,
+    `/api/control-room/product-build/receipt/${'f'.repeat(64)}/${'e'.repeat(64)}`,
     { headers: { 'x-api-key': 'playwright-admin-key' } },
   );
   expect(missing.status()).toBe(404);
   expect(await missing.json()).toMatchObject({ error: 'product_build_receipt_not_found', mutation_retry_allowed: false, readback_retry_allowed: true });
 
   const malformed = await request.get(
-    '/api/control-room/product-build/receipt/not-a-hash',
+    '/api/control-room/product-build/receipt/not-a-hash/not-a-hash',
     { headers: { 'x-api-key': 'playwright-admin-key' } },
   );
   expect(malformed.status()).toBe(400);

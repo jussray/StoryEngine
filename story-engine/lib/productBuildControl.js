@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { roleAtLeast } from './securityContext.js';
 import { log } from '../models/eventModel.js';
 
-export const PRODUCT_BUILD_DIRECTIVE_CONTRACT = 'juss-v10/product-build-directive@v1';
-export const PRODUCT_BUILD_RECEIPT_CONTRACT = 'juss-v10/product-build-receipt@v1';
+export const PRODUCT_BUILD_DIRECTIVE_CONTRACT = 'juss-v10/product-build-directive@v2';
+export const PRODUCT_BUILD_RECEIPT_CONTRACT = 'juss-v10/product-build-receipt@v2';
 export const STORYENGINE_PRODUCT_CONTROL_ROOM_ID = 'storyengine-control-room';
 export const STORYENGINE_PROJECT_ID = 'l99';
 export const STORYENGINE_REPOSITORY = 'jussray/StoryEngine';
@@ -55,10 +55,15 @@ function digest(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+export function productBuildIdempotencyKeyHash(idempotencyKey) {
+  return createHash('sha256').update(text(idempotencyKey)).digest('hex');
+}
+
 function normalizedDirective(input = {}) {
   return {
     contract: input.contract,
     directiveId: text(input.directiveId),
+    idempotencyKey: text(input.idempotencyKey),
     proposal: normalizedProposal(input.proposal),
     founderDecisionHash: text(input.founderDecisionHash).toLowerCase(),
     productControlRoomId: text(input.productControlRoomId),
@@ -103,8 +108,8 @@ export function productBuildDirectiveHash(input) {
   return digest([
     PRODUCT_BUILD_DIRECTIVE_CONTRACT,
     value.directiveId,
+    value.idempotencyKey,
     value.proposal,
-    value.founderDecisionHash,
     value.productControlRoomId,
     value.repository,
     value.objective,
@@ -130,6 +135,8 @@ export function validateProductBuildDirective(input, options = {}) {
 
   if (value.contract !== PRODUCT_BUILD_DIRECTIVE_CONTRACT) errors.push('product build directive contract is unsupported');
   if (!value.directiveId) errors.push('directiveId is required');
+  if (!/^[A-Za-z0-9:._-]{1,128}$/.test(value.idempotencyKey)) errors.push('idempotencyKey is required and must be a stable bounded identifier');
+  if (value.directiveId !== value.idempotencyKey) errors.push('directiveId must equal the explicit idempotencyKey');
   if (!SHA256.test(value.proposal.proposalHash)) errors.push('proposalHash must be a SHA-256 hash');
   if (value.proposal.projectSlug !== STORYENGINE_PROJECT_ID) errors.push('product build directive project does not target StoryEngine');
   if (!FULL_SHA.test(value.proposal.expectedHeadSha || '')) errors.push('product build directive requires an exact expectedHeadSha');
@@ -167,6 +174,7 @@ function receiptIdentity(receipt) {
   return [
     PRODUCT_BUILD_RECEIPT_CONTRACT,
     receipt.directiveHash,
+    receipt.idempotencyKeyHash,
     receipt.productControlRoomId,
     receipt.repository,
     receipt.status,
@@ -187,6 +195,7 @@ export function createProductBuildReceipt(directive, eventRecord) {
   const withoutHash = {
     contract: PRODUCT_BUILD_RECEIPT_CONTRACT,
     directiveHash: text(directive.directiveHash).toLowerCase(),
+    idempotencyKeyHash: text(directive.idempotencyKeyHash).toLowerCase() || productBuildIdempotencyKeyHash(directive.idempotencyKey),
     productControlRoomId: STORYENGINE_PRODUCT_CONTROL_ROOM_ID,
     repository: STORYENGINE_REPOSITORY,
     status: 'completed',
@@ -200,28 +209,36 @@ export function createProductBuildReceipt(directive, eventRecord) {
   return { ...withoutHash, receiptHash: productBuildReceiptHash(withoutHash) };
 }
 
-function findExecutedDirectiveEvent(db, directiveHash) {
+function findExecutedDirectiveEvent(db, idempotencyKeyHash) {
   const matches = db.prepare(`
     SELECT id, created_at, payload, mode, rollback
     FROM events
     WHERE workspace_id = ?
       AND event_type = ?
-      AND json_extract(payload, '$.directive_hash') = ?
+      AND json_extract(payload, '$.idempotency_key_hash') = ?
     ORDER BY id ASC
     LIMIT 2
-  `).all('control-room', PRODUCT_BUILD_EVENT, directiveHash);
+  `).all('control-room', PRODUCT_BUILD_EVENT, idempotencyKeyHash);
 
   if (matches.length > 1) throw new ProductBuildReceiptReadbackError();
   return matches[0] || null;
 }
 
-export function readProductBuildReceipt(db, directiveHash) {
-  const normalizedHash = text(directiveHash).toLowerCase();
-  if (!SHA256.test(normalizedHash)) {
-    throw new ProductBuildDirectiveValidationError(['directiveHash must be a SHA-256 hash']);
+export class ProductBuildIdempotencyConflictError extends Error {
+  constructor() {
+    super('The idempotency key is already bound to a different product-build directive.');
+    this.name = 'ProductBuildIdempotencyConflictError';
+  }
+}
+
+export function readProductBuildReceipt(db, idempotencyKeyHash, directiveHash) {
+  const normalizedKeyHash = text(idempotencyKeyHash).toLowerCase();
+  const normalizedDirectiveHash = text(directiveHash).toLowerCase();
+  if (!SHA256.test(normalizedKeyHash) || !SHA256.test(normalizedDirectiveHash)) {
+    throw new ProductBuildDirectiveValidationError(['idempotencyKeyHash and directiveHash must be SHA-256 hashes']);
   }
 
-  const event = findExecutedDirectiveEvent(db, normalizedHash);
+  const event = findExecutedDirectiveEvent(db, normalizedKeyHash);
   if (!event) return null;
 
   let payload;
@@ -230,8 +247,13 @@ export function readProductBuildReceipt(db, directiveHash) {
   } catch {
     throw new ProductBuildReceiptReadbackError();
   }
+  if (payload.idempotency_key_hash !== normalizedKeyHash || payload.directive_hash !== normalizedDirectiveHash) {
+    throw new ProductBuildIdempotencyConflictError();
+  }
 
   const eventIdentity = {
+    idempotencyKeyHash: text(payload.idempotency_key_hash).toLowerCase(),
+    founderDecisionHash: text(payload.founder_decision_hash).toLowerCase(),
     proposalId: text(payload.proposal_id),
     capabilityPlanHash: text(payload.capability_plan_hash).toLowerCase(),
     expectedHeadSha: text(payload.expected_head_sha).toLowerCase(),
@@ -239,7 +261,8 @@ export function readProductBuildReceipt(db, directiveHash) {
     repository: text(payload.repository),
     changedResource: text(payload.changed_resource),
   };
-  const identityValid = payload.directive_hash === normalizedHash
+  const identityValid = eventIdentity.idempotencyKeyHash === normalizedKeyHash
+    && SHA256.test(eventIdentity.founderDecisionHash)
     && eventIdentity.proposalId.length > 0
     && SHA256.test(eventIdentity.capabilityPlanHash)
     && FULL_SHA.test(eventIdentity.expectedHeadSha)
@@ -257,7 +280,7 @@ export function readProductBuildReceipt(db, directiveHash) {
   }
 
   return {
-    receipt: createProductBuildReceipt({ directiveHash: normalizedHash }, event),
+    receipt: createProductBuildReceipt({ directiveHash: normalizedDirectiveHash, idempotencyKeyHash: normalizedKeyHash }, event),
     eventId,
     eventCreatedAt,
     eventIdentity,
@@ -285,16 +308,26 @@ export function executeProductBuildDirective(db, directive, options = {}) {
   if (errors.length > 0) throw new ProductBuildDirectiveValidationError(errors);
 
   const directiveHash = text(directive.directiveHash).toLowerCase();
+  const idempotencyKeyHash = productBuildIdempotencyKeyHash(directive.idempotencyKey);
   const event = withProductBuildMutationLock(db, () => {
-    const existing = findExecutedDirectiveEvent(db, directiveHash);
-    if (existing) return existing;
+    const existing = findExecutedDirectiveEvent(db, idempotencyKeyHash);
+    if (existing) {
+      let existingPayload;
+      try { existingPayload = JSON.parse(existing.payload || '{}'); } catch { throw new ProductBuildReceiptReadbackError(); }
+      if (existingPayload.directive_hash !== directiveHash || existingPayload.idempotency_key_hash !== idempotencyKeyHash) {
+        throw new ProductBuildIdempotencyConflictError();
+      }
+      return existing;
+    }
 
     return log(db, {
       workspace_id: 'control-room',
       mode: 'control_room',
       event_type: PRODUCT_BUILD_EVENT,
       payload: {
+        idempotency_key_hash: idempotencyKeyHash,
         directive_hash: directiveHash,
+        founder_decision_hash: directive.founderDecisionHash,
         proposal_id: directive.proposal.proposalId,
         capability_plan_hash: directive.proposal.capabilityPlanHash,
         expected_head_sha: directive.proposal.expectedHeadSha,

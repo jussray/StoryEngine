@@ -2,13 +2,15 @@
 
 ## 2026-12-27 Product-build receipt readback
 
-`GET /api/control-room/product-build/receipt/:directiveHash` is a read-only, no-store endpoint restricted to the exact Founder Control Room scoped service principal. It reconstructs the existing receipt from the unique `control_room.product_build_directive_executed` event, validates the stored directive identity, and returns sanitized event metadata only.
+`GET /api/control-room/product-build/receipt/:idempotencyKeyHash/:directiveHash` is a read-only, no-store endpoint restricted to the exact Founder Control Room scoped service principal. It reconstructs the v2 receipt from the unique `control_room.product_build_directive_executed` event keyed by the explicit idempotency-key hash, validates the stored directive identity, and returns sanitized event metadata only.
 
 - `200`: one unique event matches the directive hash and fixed StoryEngine actuator identity.
 - `404`: no event is currently observed; this is **unknown**, not proof the POST never executed. Readback may be retried later, but mutation replay is not allowed.
 - `409`: duplicate or inconsistent event records; preserve ambiguity and require manual reconciliation.
 - `400`: malformed directive hash.
 - `403`: caller is not the exact FCR service principal.
+
+A renewed founder approval does not change action identity: the directive hash excludes the approval receipt while retaining the stable idempotency key and exact plan/action parameters. Reusing that key with changed parameters returns `409 product_build_idempotency_conflict`; it never creates a second event.
 
 The readback proves only that the bounded `control-room:event-log` actuator event exists. It does **not** prove a broader product goal, merge, deployment, or external provider mutation. FCR must bind the returned proposal, capability-plan hash, and expected head to its own stored directive before recording the event-log outcome as verified. The endpoint itself never writes or authorizes execution.
 

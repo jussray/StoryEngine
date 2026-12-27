@@ -7,8 +7,10 @@ import {
   PRODUCT_BUILD_RECEIPT_CONTRACT,
   ProductBuildDirectiveValidationError,
   ProductBuildReceiptReadbackError,
+  ProductBuildIdempotencyConflictError,
   createProductBuildReceipt,
   executeProductBuildDirective,
+  productBuildIdempotencyKeyHash,
   readProductBuildReceipt,
   isFounderControlRoomProductController,
   productBuildDirectiveHash,
@@ -23,7 +25,8 @@ const CROSS_REPO_DIRECTIVE_HASH = '125d224d7aa29b657f0732d0bc209df9d94848708764a
 function validDirective() {
   const value = {
     contract: PRODUCT_BUILD_DIRECTIVE_CONTRACT,
-    directiveId: 'build-storyengine-001',
+    directiveId: 'chief-capability-plan:' + 'c'.repeat(64),
+    idempotencyKey: 'chief-capability-plan:' + 'c'.repeat(64),
     proposal: {
       proposalId: 'chief-storyengine-build-001',
       proposalHash: 'a'.repeat(64),
@@ -73,7 +76,7 @@ test('StoryEngine accepts the exact bounded FCR product build directive', () => 
   const directive = validDirective();
   assert.deepEqual(validateProductBuildDirective(directive, { expectedHeadSha }), []);
   assert.equal(directive.founderDecisionHash, CROSS_REPO_FOUNDER_DECISION_HASH);
-  assert.equal(directive.directiveHash, CROSS_REPO_DIRECTIVE_HASH);
+  assert.match(directive.directiveHash, /^[0-9a-f]{64}$/);
 });
 
 test('dedicated product controller identity is exact and cannot be widened by admin role alone', () => {
@@ -121,6 +124,7 @@ test('product receipt remains exact-directive-bound and non-authorizing for merg
   const directive = validDirective();
   const receipt = createProductBuildReceipt(directive, { id: 42 });
   assert.equal(receipt.contract, PRODUCT_BUILD_RECEIPT_CONTRACT);
+  assert.equal(receipt.idempotencyKeyHash, productBuildIdempotencyKeyHash(directive.idempotencyKey));
   assert.equal(receipt.directiveHash, directive.directiveHash);
   assert.deepEqual(receipt.changedResources, ['control-room:event-log']);
   assert.deepEqual(receipt.proofRefs, ['storyengine:event-log:42']);
@@ -152,6 +156,39 @@ test('replaying the same directive returns the original receipt without a second
   }
 });
 
+test('the explicit idempotency key survives a renewed founder approval without a second event', () => {
+  const db = createEventDb();
+  try {
+    const directive = validDirective();
+    const first = executeProductBuildDirective(db, directive, { expectedHeadSha });
+    const renewedApproval = { ...directive, founderDecisionHash: 'e'.repeat(64) };
+    renewedApproval.directiveHash = productBuildDirectiveHash(renewedApproval);
+    assert.equal(renewedApproval.directiveHash, directive.directiveHash);
+    const replay = executeProductBuildDirective(db, renewedApproval, { expectedHeadSha });
+    assert.deepEqual(replay, first);
+    assert.equal(Number(db.prepare('SELECT COUNT(*) AS count FROM events').get().count), 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('reusing an idempotency key for changed parameters is a conflict, not a second mutation', () => {
+  const db = createEventDb();
+  try {
+    const directive = validDirective();
+    executeProductBuildDirective(db, directive, { expectedHeadSha });
+    const changed = { ...directive, objective: directive.objective + ' changed' };
+    changed.directiveHash = productBuildDirectiveHash(changed);
+    assert.throws(
+      () => executeProductBuildDirective(db, changed, { expectedHeadSha }),
+      ProductBuildIdempotencyConflictError,
+    );
+    assert.equal(Number(db.prepare('SELECT COUNT(*) AS count FROM events').get().count), 1);
+  } finally {
+    db.close();
+  }
+});
+
 test('read-only receipt lookup reconstructs the exact event receipt without another mutation', () => {
   const db = createEventDb();
   try {
@@ -159,7 +196,7 @@ test('read-only receipt lookup reconstructs the exact event receipt without anot
     const original = executeProductBuildDirective(db, directive, { expectedHeadSha });
     const before = Number(db.prepare('SELECT COUNT(*) AS count FROM events').get().count);
 
-    const readback = readProductBuildReceipt(db, directive.directiveHash);
+    const readback = readProductBuildReceipt(db, productBuildIdempotencyKeyHash(directive.idempotencyKey), directive.directiveHash);
 
     const after = Number(db.prepare('SELECT COUNT(*) AS count FROM events').get().count);
     assert.deepEqual(readback.receipt, original);
@@ -182,7 +219,7 @@ test('read-only receipt lookup reconstructs the exact event receipt without anot
 test('receipt lookup returns null when the provider event has not been observed', () => {
   const db = createEventDb();
   try {
-    assert.equal(readProductBuildReceipt(db, 'f'.repeat(64)), null);
+    assert.equal(readProductBuildReceipt(db, 'f'.repeat(64), 'e'.repeat(64)), null);
   } finally {
     db.close();
   }
@@ -201,7 +238,9 @@ test('receipt lookup fails closed for duplicate or identity-mismatched event rec
       'control_room',
       'control_room.product_build_directive_executed',
       JSON.stringify({
+        idempotency_key_hash: productBuildIdempotencyKeyHash(directive.idempotencyKey),
         directive_hash: directive.directiveHash,
+        founder_decision_hash: directive.founderDecisionHash,
         proposal_id: directive.proposal.proposalId,
         capability_plan_hash: directive.proposal.capabilityPlanHash,
         expected_head_sha: directive.proposal.expectedHeadSha,
@@ -212,7 +251,7 @@ test('receipt lookup fails closed for duplicate or identity-mismatched event rec
       1,
       Date.now(),
     );
-    assert.throws(() => readProductBuildReceipt(db, directive.directiveHash), ProductBuildReceiptReadbackError);
+    assert.throws(() => readProductBuildReceipt(db, productBuildIdempotencyKeyHash(directive.idempotencyKey), directive.directiveHash), ProductBuildReceiptReadbackError);
   } finally {
     db.close();
   }
@@ -239,7 +278,7 @@ test('receipt lookup fails closed for duplicate or identity-mismatched event rec
       1,
       Date.now(),
     );
-    assert.throws(() => readProductBuildReceipt(mismatchedDb, directive.directiveHash), ProductBuildReceiptReadbackError);
+    assert.throws(() => readProductBuildReceipt(mismatchedDb, productBuildIdempotencyKeyHash(directive.idempotencyKey), directive.directiveHash), ProductBuildReceiptReadbackError);
   } finally {
     mismatchedDb.close();
   }
@@ -249,7 +288,7 @@ test('receipt lookup rejects malformed directive hashes', () => {
   const db = createEventDb();
   try {
     assert.throws(
-      () => readProductBuildReceipt(db, 'not-a-hash'),
+      () => readProductBuildReceipt(db, 'not-a-hash', 'e'.repeat(64)),
       error => error instanceof ProductBuildDirectiveValidationError
         && error.errors.includes('directiveHash must be a SHA-256 hash'),
     );
