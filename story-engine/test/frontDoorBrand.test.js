@@ -27,6 +27,29 @@ test('public front door has only the immersive portal and real sign-in, no tools
 
 });
 
+test('the founder-requested first entrance is the exact preserved clip with its original frame', () => {
+  const asset = readFileSync(new URL('../public/assets/front-door/storyengine-entrance.mp4', import.meta.url));
+  assert.equal(asset.length, 1843357);
+  const hash = createHash('sha256').update(asset).digest('hex');
+  assert.equal(hash, '2b49c39e2df2ca8cac36e4bd2985198d13b746c7d33d72e5df27dd317e5abc4d');
+  assert.ok(html.includes(`src="/assets/front-door/storyengine-entrance.mp4?v=${hash.slice(0,16)}"`));
+  assert.match(html, /#guestPortal\.portal-stage:not\(\.hidden\) \.storybook-stage\s*\{[^}]*width:\s*min\(100%,\s*159\.765625dvh\)[^}]*aspect-ratio:\s*818\s*\/\s*512/s);
+  assert.match(html, /#guestPortal\.portal-stage #enterBtn\.storybook-wordmark-link\s*\{[^}]*left:\s*24%;[^}]*right:\s*23%;[^}]*top:\s*74\.5%/s);
+  const shared = readFileSync(new URL('../public/story-reference-glass.css', import.meta.url), 'utf8');
+  assert.match(shared, /object-fit:contain/);
+  assert.match(shared, /@media\(prefers-reduced-motion:reduce\)\{ #guestPortal \.storybook-motion \{display:none\} \}/);
+});
+
+test('only the historical caption rectangle is masked when actual original video frames exist', () => {
+  const portal = html.slice(html.indexOf('id="guestPortal"'), html.indexOf('id="guestLogin"'));
+  assert.match(portal, /<span class="storybook-caption-mask" aria-hidden="true">Juss &amp; Co<\/span>/);
+  assert.match(html, /#guestPortal \.storybook-caption-mask\s*\{[^}]*display: none;[^}]*left: 0; bottom: 0;[^}]*width: 18\.581907%; height: 4\.296875%;[^}]*pointer-events: none;/s);
+  assert.match(html, /\[data-original-frame\] \.storybook-caption-mask \{ display: flex; \}/);
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\[data-original-frame\] \.storybook-caption-mask \{ display: none; \}/s);
+  assert.match(html, /storybookMotion.readyState >= 2 && !storybookMotion.error &&\s*storybookMotion.videoWidth === 818 && storybookMotion.videoHeight === 512/);
+  assert.match(html, /\['loadeddata', 'playing', 'emptied', 'error'\]/);
+});
+
 test('creator workflow remains present behind the authenticated screen', () => {
   for (const id of ['frontView','shapeView','vision','startBtn','continueBtn','ideaPreview']) {
     assert.match(html, new RegExp(`id="${id}"`));
