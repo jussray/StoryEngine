@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { createRouter } from '../lib/miniRouter.js';
+import videoEngineRoutes from '../routes/videoEngine.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +16,8 @@ import {
   deleteStoryVideoExport,
   ensureVideoExportSchema,
   getStoryVideoExportFile,
+  renderStoryVideoReviewCopy,
+  getStoryVideoReviewCopyFile,
   pruneOldExports,
   renderStoryVideoExport
 } from '../lib/videoExport.js';
@@ -192,4 +199,101 @@ test('prune and delete remove only aged workspace exports and their files', () =
     db.close();
     rmSync(outputDir, { recursive: true, force: true });
   }
+});
+
+test('explicit client review copy burns fixed watermark into every decoded frame without touching clean export', async () => {
+  const db=fixtureDb();
+  const outputDir=mkdtempSync(join(tmpdir(),'l99-review-copy-test-'));
+  const prevOutput=process.env.L99_VIDEO_OUTPUT_DIR,prevNarration=process.env.L99_VIDEO_NARRATION;
+  process.env.L99_VIDEO_OUTPUT_DIR=outputDir;process.env.L99_VIDEO_NARRATION='off';
+  try {
+    const job=createStoryVideoJob(db,{workspace_id:'workspace_video_export',mode:'cinematic_3d',quality:'draft',aspect_ratio:'16:9'});
+    db.prepare("UPDATE story_video_jobs SET status='validated' WHERE job_id=?").run(job.job_id);
+    const clean=await renderStoryVideoExport(db,job.job_id,{scene_count:1,duration_seconds:5,fps:12,width:320,height:180});
+    const file=getStoryVideoExportFile(db,clean.export_id);
+    const cleanBytes=readFileSync(file.path);
+    const cleanRow=db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(clean.export_id);
+    const hash=createHash('sha256').update(cleanBytes).digest('hex');
+    assert.equal(hash,clean.content_hash);
+    assert.equal(clean.receipt.watermark,undefined);
+    await assert.rejects(()=>renderStoryVideoReviewCopy(db,clean.export_id,{}),{code:'REVIEW_COPY_EXACT_SOURCE_REQUIRED'});
+    await assert.rejects(()=>renderStoryVideoReviewCopy(db,clean.export_id,{expected_source_sha256:'0'.repeat(64)}),{code:'REVIEW_COPY_SOURCE_UNVERIFIED'});
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='story_video_review_copies'").get(),undefined);
+    const corrupted=Buffer.from(cleanBytes); corrupted[corrupted.length-1]^=1;
+    writeFileSync(file.path,corrupted);
+    await assert.rejects(()=>renderStoryVideoReviewCopy(db,clean.export_id,{expected_source_sha256:hash}),{code:'REVIEW_COPY_SOURCE_HASH_MISMATCH'});
+    writeFileSync(file.path,cleanBytes);
+    const copy=await renderStoryVideoReviewCopy(db,clean.export_id,{expected_source_sha256:hash,watermark:'ignored'});
+    assert.equal(copy.status,'complete');
+    assert.equal(copy.review_only,true);assert.equal(copy.release_ready,false);
+    assert.equal(copy.source_content_hash,hash);
+    assert.equal(copy.receipt.watermark.text,'Juss & Co | StoryEngine | Review Copy');
+    assert.equal(copy.receipt.watermark.method,'ffmpeg_drawtext_burn_in');
+    assert.equal(copy.receipt.watermark.frame_count_preserved,60);
+    assert.equal(copy.receipt.media_probe.verified,true);
+    assert.equal(copy.receipt.media_probe.chapters,1);
+    const review=await getStoryVideoReviewCopyFile(db,copy.review_id);
+    assert.ok(review);assert.notEqual(review.path,file.path);
+    assert.match(review.filename,/StoryEngine-Review-Copy-/);
+    const reviewBytes=readFileSync(review.path);
+    assert.equal(createHash('sha256').update(reviewBytes).digest('hex'),copy.content_hash);
+    assert.notEqual(copy.content_hash,hash);
+    // Actual decoded pixels, not metadata or an HTML overlay. The clean lower band is dark;
+    // every frame of the review has visible white glyph pixels against the watermark badge.
+    const decode=path=>spawnSync('ffmpeg',['-v','error','-i',path,'-vf','crop=320:40:0:140','-pix_fmt','gray','-f','rawvideo','-'],{maxBuffer:8*1024*1024});
+    const cleanPixels=decode(file.path), reviewPixels=decode(review.path);
+    assert.equal(cleanPixels.status,0,cleanPixels.stderr?.toString());
+    assert.equal(reviewPixels.status,0,reviewPixels.stderr?.toString());
+    const bytesPerFrame=320*40;
+    assert.equal(cleanPixels.stdout.length,60*bytesPerFrame);
+    assert.equal(reviewPixels.stdout.length,60*bytesPerFrame);
+    for(let i=0;i<60;i++){
+      const cleanBright=cleanPixels.stdout.subarray(i*bytesPerFrame,(i+1)*bytesPerFrame).filter(x=>x>200).length;
+      const reviewBright=reviewPixels.stdout.subarray(i*bytesPerFrame,(i+1)*bytesPerFrame).filter(x=>x>200).length;
+      assert.ok(reviewBright>=cleanBright+40,'visible watermark glyph pixels in decoded frame '+i);
+    }
+    assert.deepEqual(readFileSync(file.path),cleanBytes);
+    assert.deepEqual(db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(clean.export_id),cleanRow);
+    assert.equal(getStoryVideoExportFile(db,copy.review_id),null); // cannot become a final/composition export
+    const blockedRouter=createRouter();videoEngineRoutes(blockedRouter,db);
+    const denied={method:'GET',url:'/api/video-engine/review-copies/'+copy.review_id+'/mp4',headers:{},auth:{role:'viewer',workspace_ids:['other-workspace']}};
+    let finishDenied;const deniedDone=new Promise(resolve=>finishDenied=resolve);
+    const deniedResponse={writeHead(status){this.statusCode=status;},end(body){this.body=String(body);this.writableEnded=true;finishDenied();}};
+    blockedRouter.handle(denied,deniedResponse);await deniedDone;assert.equal(deniedResponse.statusCode,403);
+    db.prepare("UPDATE story_video_jobs SET status='failed' WHERE job_id=?").run(job.job_id);
+    await assert.rejects(()=>renderStoryVideoReviewCopy(db,clean.export_id,{expected_source_sha256:hash}),{code:'REVIEW_COPY_SOURCE_STALE'});
+    db.prepare("UPDATE story_video_jobs SET status='validated' WHERE job_id=?").run(job.job_id);
+    const again=await renderStoryVideoReviewCopy(db,clean.export_id,{expected_source_sha256:hash});
+    assert.equal(again.review_id,copy.review_id);assert.equal(again.content_hash,copy.content_hash);assert.equal(again.reused,true);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE event_type='video.review_copy.completed'").get().n,1);
+    const reviewTamper=Buffer.from(reviewBytes);reviewTamper[reviewTamper.length-1]^=1;writeFileSync(review.path,reviewTamper);
+    assert.equal(await getStoryVideoReviewCopyFile(db,copy.review_id),null);
+    await assert.rejects(()=>renderStoryVideoReviewCopy(db,clean.export_id,{expected_source_sha256:hash}),{code:'REVIEW_COPY_CONFLICT'});
+    assert.deepEqual(readFileSync(file.path),cleanBytes);
+  } finally {
+    if(prevOutput===undefined)delete process.env.L99_VIDEO_OUTPUT_DIR;else process.env.L99_VIDEO_OUTPUT_DIR=prevOutput;
+    if(prevNarration===undefined)delete process.env.L99_VIDEO_NARRATION;else process.env.L99_VIDEO_NARRATION=prevNarration;
+    db.close();rmSync(outputDir,{recursive:true,force:true});
+  }
+});
+
+test('review copy endpoint denies wrong workspace and viewer before any derivative claim', async()=>{
+  const db=fixtureDb();
+  try {
+    ensureVideoExportSchema(db);
+    db.prepare("INSERT INTO story_video_exports(export_id,job_id,workspace_id,fingerprint,status,renderer,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run('video_export_11111111-1111-1111-1111-111111111111','job','workspace_video_export','fp','complete','fixture',1,1);
+    const router=createRouter();videoEngineRoutes(router,db);
+    for(const auth of [{role:'creator',workspace_ids:['denied']},{role:'viewer',workspace_ids:['workspace_video_export']}]) {
+      const payload=JSON.stringify({expected_source_sha256:'a'.repeat(64)});
+      const req=Readable.from([Buffer.from(payload)]);
+      Object.assign(req,{method:'POST',url:'/api/video-engine/exports/video_export_11111111-1111-1111-1111-111111111111/review-copy',
+        headers:{'content-type':'application/json','content-length':String(Buffer.byteLength(payload))},
+        auth:{actor_id:'fixture',tenant_id:'fixture',...auth}});
+      let finish;const done=new Promise(resolve=>finish=resolve);
+      const res={writeHead(status){this.statusCode=status;},end(body){this.body=String(body);this.writableEnded=true;finish();}};
+      router.handle(req,res);await done;assert.equal(res.statusCode,403);
+      assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='story_video_review_copies'").get(),undefined);
+    }
+  }finally{db.close();}
 });

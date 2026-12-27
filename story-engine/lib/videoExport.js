@@ -7,6 +7,7 @@ import {
   createReadStream,
   existsSync,
   lstatSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -20,6 +21,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
 import { getStoryVideoJob } from './videoEngine.js';
+import { deriveShotContinuityGate } from './videoShotContinuityGate.js';
 import { log } from '../models/eventModel.js';
 
 const EXPORT_SCHEMA_VERSION = '1.2.0';
@@ -638,6 +640,207 @@ async function renderExportInternal(db, jobId, input = {}) {
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+// Explicit review derivation: separate receipt/table/file, never a clean export row or release authority.
+export const STORY_REVIEW_WATERMARK = 'Juss & Co | StoryEngine | Review Copy';
+const REVIEW_COPY_VERSION = 'story-review-copy-v1';
+const REVIEW_ID_PATTERN = /^video_review_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const REVIEW_FILTER = "drawtext=font='DejaVu Sans':text='" + STORY_REVIEW_WATERMARK + "':fontcolor=white:fontsize='max(12,min(h*0.045,w/32))':x=(w-tw)/2:y=h-th-max(4\\,h*0.04):box=1:boxcolor=black@0.75:boxborderw=4";
+
+function reviewCopyError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+function ensureReviewCopySchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS story_video_review_copies (
+      review_id TEXT PRIMARY KEY,
+      source_export_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      source_content_hash TEXT NOT NULL,
+      watermark_version TEXT NOT NULL,
+      status TEXT NOT NULL,
+      content_hash TEXT,
+      byte_size INTEGER NOT NULL DEFAULT 0,
+      receipt_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(source_export_id, source_content_hash, watermark_version)
+    );
+  `);
+}
+
+function reviewCopyRow(db, reviewId) {
+  if (!REVIEW_ID_PATTERN.test(reviewId ?? '')) return null;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='story_video_review_copies'").get()) return null;
+  return db.prepare('SELECT * FROM story_video_review_copies WHERE review_id=?').get(reviewId) || null;
+}
+
+function hydrateReviewCopy(row, reused = false) {
+  return row ? {
+    review_id: row.review_id, source_export_id: row.source_export_id, workspace_id: row.workspace_id,
+    source_content_hash: row.source_content_hash, status: row.status, content_hash: row.content_hash || null,
+    byte_size: Number(row.byte_size || 0), review_only: true, release_ready: false,
+    receipt: safeJson(row.receipt_json, {}), reused,
+    download_url: row.status === 'complete' ? `/api/video-engine/review-copies/${encodeURIComponent(row.review_id)}/mp4` : null
+  } : null;
+}
+
+export function getStoryVideoReviewCopy(db, reviewId) {
+  return hydrateReviewCopy(reviewCopyRow(db, reviewId));
+}
+
+export async function getStoryVideoReviewCopyFile(db, reviewId) {
+  const row = reviewCopyRow(db, reviewId);
+  if (row?.status !== 'complete' || !SHA256_PATTERN.test(row.content_hash ?? '')) return null;
+  const path = join(outputDirectory(), `${row.review_id}.mp4`);
+  try {
+    const info = lstatSync(path);
+    if (!info.isFile() || info.size !== Number(row.byte_size) || info.size <= 0 || await hashFile(path) !== row.content_hash) return null;
+  } catch { return null; }
+  const receipt = safeJson(row.receipt_json, {});
+  if (receipt.review_only !== true || receipt.release_ready !== false || receipt.watermark?.text !== STORY_REVIEW_WATERMARK ||
+      receipt.content_hash !== row.content_hash || receipt.source_content_hash !== row.source_content_hash) return null;
+  return { path, filename: `StoryEngine-Review-Copy-${row.review_id}.mp4`, review: hydrateReviewCopy(row) };
+}
+
+function verifiedReviewSource(db, sourceExportId, expectedHash) {
+  if (typeof expectedHash !== 'string' || typeof sourceExportId !== 'string' || !SHA256_PATTERN.test(expectedHash) || !EXPORT_ID_PATTERN.test(sourceExportId)) {
+    throw reviewCopyError('REVIEW_COPY_EXACT_SOURCE_REQUIRED', 'A completed clean export ID and exact source SHA-256 are required.');
+  }
+  ensureVideoExportSchema(db);
+  const source = db.prepare('SELECT * FROM story_video_exports WHERE export_id=?').get(sourceExportId);
+  if (!source) throw reviewCopyError('REVIEW_COPY_SOURCE_MISSING', 'Clean video export not found.');
+  const path = completedExportPath(source);
+  const receipt = safeJson(source.receipt_json, {});
+  if (!path || source.content_hash !== expectedHash || receipt.content_hash !== expectedHash ||
+      receipt.media_probe?.verified !== true || receipt.schema_version !== EXPORT_SCHEMA_VERSION ||
+      receipt.renderer !== RENDERER_VERSION || receipt.export_id !== sourceExportId ||
+      receipt.fingerprint !== source.fingerprint || receipt.video_job_id !== source.job_id ||
+      receipt.review_only === true || receipt.watermark || receipt.provider_generation !== false ||
+      Number(source.actual_cost_usd) !== 0 || receipt.provider_cost_usd !== 0) {
+    throw reviewCopyError('REVIEW_COPY_SOURCE_UNVERIFIED', 'Clean export does not match the exact verified source receipt.');
+  }
+  const job = getStoryVideoJob(db, source.job_id);
+  if (!job || job.workspace_id !== source.workspace_id || job.status !== 'validated' ||
+      receipt.source_revision_id !== job.source_revision_id ||
+      Number(job.estimated_cost_usd || 0) !== 0 || Number(job.actual_cost_usd || 0) !== 0) {
+    throw reviewCopyError('REVIEW_COPY_SOURCE_STALE', 'Clean source is not bound to a currently validated zero-provider video job.');
+  }
+  const dimensions = receipt.dimensions || {};
+  const options = { width: dimensions.width, height: dimensions.height, fps: receipt.fps,
+    scene_count: receipt.scene_count, duration_seconds: receipt.duration_seconds };
+  if (!Number.isInteger(options.width) || options.width < 320 || options.width > 1920 ||
+      !Number.isInteger(options.height) || options.height < 180 || options.height > 1080 ||
+      !Number.isInteger(options.fps) || options.fps < 12 || options.fps > 60 ||
+      !Number.isInteger(options.scene_count) || options.scene_count < 1 || options.scene_count > 12 ||
+      !Number.isInteger(options.duration_seconds) || options.duration_seconds < 5 || options.duration_seconds > 60 ||
+      options.duration_seconds !== Number(source.duration_seconds) || options.scene_count !== Number(source.scene_count)) {
+    throw reviewCopyError('REVIEW_COPY_SOURCE_UNVERIFIED', 'Clean source media profile is invalid.');
+  }
+  const tts = receipt.voiceover?.espeak_version ? { version: receipt.voiceover.espeak_version } : null;
+  if (exportFingerprint(job, options, tts) !== source.fingerprint) {
+    throw reviewCopyError('REVIEW_COPY_SOURCE_STALE', 'Clean source no longer matches the current validated blueprint.');
+  }
+  const gate = deriveShotContinuityGate(job.blueprint?.shots || []);
+  if (gate.ready_for_render !== true) {
+    throw reviewCopyError('SHOT_CONTINUITY_CONTRACT_BLOCKED', 'Shot Continuity Contract blocked review copy.');
+  }
+  return { source, path, options, receipt };
+}
+
+function probeReviewFrameCount(filePath) {
+  const result = spawnSync(ffprobeBinary(), ['-v','error','-count_frames','-select_streams','v:0',
+    '-show_entries','stream=nb_read_frames','-of','json',filePath], { encoding:'utf8' });
+  if (result.error || result.status !== 0) throw reviewCopyError('REVIEW_COPY_MEDIA_UNVERIFIED','Review copy frame-count proof unavailable.');
+  let frames;
+  try { frames = Number(JSON.parse(result.stdout).streams?.[0]?.nb_read_frames); } catch { /* fail closed */ }
+  if (!Number.isInteger(frames) || frames <= 0) throw reviewCopyError('REVIEW_COPY_MEDIA_UNVERIFIED','Review copy frame-count proof invalid.');
+  return frames;
+}
+
+export async function renderStoryVideoReviewCopy(db, sourceExportId, input = {}) {
+  // The hash and source ID are the only caller-controlled artifact selectors. Filter, paths and watermark are fixed.
+  const expectedHash = input.expected_source_sha256;
+  const clean = verifiedReviewSource(db, sourceExportId, expectedHash);
+  if (await hashFile(clean.path) !== expectedHash) throw reviewCopyError('REVIEW_COPY_SOURCE_HASH_MISMATCH','Clean source bytes do not match the requested SHA-256.');
+  abortCheck(input.signal);
+  assertOpenSourceMediaToolingAvailable();
+  ensureReviewCopySchema(db);
+  const existing = db.prepare('SELECT * FROM story_video_review_copies WHERE source_export_id=? AND source_content_hash=? AND watermark_version=?')
+    .get(sourceExportId,expectedHash,REVIEW_COPY_VERSION);
+  if (existing) {
+    const file = await getStoryVideoReviewCopyFile(db, existing.review_id);
+    if (file && existing.workspace_id === clean.source.workspace_id) {
+      const fresh=verifiedReviewSource(db,sourceExportId,expectedHash);
+      if (fresh.path===clean.path && fresh.source.updated_at===clean.source.updated_at && await hashFile(fresh.path)===expectedHash) return hydrateReviewCopy(existing,true);
+    }
+    throw reviewCopyError('REVIEW_COPY_CONFLICT','An existing review copy is incomplete or its receipt is unverified; explicit repair is required.');
+  }
+
+  const reviewId = `video_review_${randomUUID()}`;
+  const now = Date.now();
+  try {
+    db.prepare("INSERT INTO story_video_review_copies(review_id,source_export_id,workspace_id,source_content_hash,watermark_version,status,created_at,updated_at) VALUES(?,?,?,?,?,'rendering',?,?)")
+      .run(reviewId,sourceExportId,clean.source.workspace_id,expectedHash,REVIEW_COPY_VERSION,now,now);
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(String(error?.message))) throw reviewCopyError('REVIEW_COPY_CONFLICT','A review copy is already being prepared.');
+    throw error;
+  }
+  let temp;
+  try {
+    // Snapshot only the verified clean bytes. Never re-encode or write into the clean source path.
+    const directory=outputDirectory(); mkdirSync(directory,{recursive:true});
+    temp=mkdtempSync(join(directory,'.review-copy-'));
+    const snapshot=join(temp,'clean.mp4'), tempOutput=join(temp,'review.mp4');
+    const finalPath=join(directory,`${reviewId}.mp4`);
+    copyFileSync(clean.path,snapshot);
+    if (await hashFile(snapshot) !== expectedHash) throw reviewCopyError('REVIEW_COPY_SOURCE_HASH_MISMATCH','Clean source changed while creating the verified snapshot.');
+    const sourceProbe=probeRenderedMedia(snapshot,clean.options);
+    const sourceFrames=probeReviewFrameCount(snapshot);
+    if (sourceFrames !== clean.options.duration_seconds*clean.options.fps) throw reviewCopyError('REVIEW_COPY_MEDIA_UNVERIFIED','Clean frame count differs from the verified source profile.');
+    const result=await runMedia(ffmpegBinary(),['-hide_banner','-nostdin','-loglevel','error','-i',snapshot,
+      '-map','0:v:0','-map','0:a:0','-map','0:s:0','-map_chapters','0','-map_metadata','0',
+      '-vf',REVIEW_FILTER,'-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p',
+      '-c:a','copy','-c:s','copy','-fps_mode','passthrough','-movflags','+faststart',tempOutput],input.signal);
+    abortCheck(input.signal);
+    if (result.code !== 0 || !existsSync(tempOutput)) throw reviewCopyError('REVIEW_COPY_MEDIA_UNVERIFIED','FFmpeg watermark burn-in failed; no review copy was published.');
+    const mediaProbe=probeRenderedMedia(tempOutput,clean.options);
+    const outputFrames=probeReviewFrameCount(tempOutput);
+    if (outputFrames !== sourceFrames || mediaProbe.chapters !== sourceProbe.chapters ||
+      JSON.stringify(mediaProbe.streams.filter(s=>s.codec_type!=='data')) !== JSON.stringify(sourceProbe.streams.filter(s=>s.codec_type!=='data'))) {
+      throw reviewCopyError('REVIEW_COPY_MEDIA_UNVERIFIED','Review copy did not preserve verified frame count and streams.');
+    }
+    const contentHash=await hashFile(tempOutput), byteSize=statSync(tempOutput).size;
+    if (contentHash===expectedHash || byteSize<=0) throw reviewCopyError('REVIEW_COPY_MEDIA_UNVERIFIED','Review copy must be a distinct rendered video.');
+    const fresh=verifiedReviewSource(db,sourceExportId,expectedHash);
+    if (fresh.path!==clean.path || fresh.source.workspace_id!==clean.source.workspace_id ||
+        fresh.source.updated_at!==clean.source.updated_at || await hashFile(fresh.path)!==expectedHash) {
+      throw reviewCopyError('REVIEW_COPY_SOURCE_HASH_MISMATCH','Clean source changed during review render.');
+    }
+    abortCheck(input.signal);
+    // Atomic no-overwrite publication. The DB marks complete only after the distinct file exists.
+    linkSync(tempOutput,finalPath);
+    const receipt={ schema_version:REVIEW_COPY_VERSION,review_id:reviewId,source_export_id:sourceExportId,
+      source_content_hash:expectedHash,content_hash:contentHash,byte_size:byteSize,media_probe:mediaProbe,
+      watermark:{text:STORY_REVIEW_WATERMARK,method:'ffmpeg_drawtext_burn_in',frame_count_preserved:outputFrames,temporal_enable:false},
+      clean_source_unchanged:true,source_verified_at:Date.now(),review_only:true,release_ready:false,provider_generation:false,provider_cost_usd:0 };
+    db.transaction(()=>{
+      const completed=db.prepare("UPDATE story_video_review_copies SET status='complete',content_hash=?,byte_size=?,receipt_json=?,updated_at=? WHERE review_id=? AND status='rendering'")
+        .run(contentHash,byteSize,JSON.stringify(receipt),Date.now(),reviewId);
+      if (Number(completed.changes)!==1) throw reviewCopyError('REVIEW_COPY_CONFLICT','Review copy claim was superseded.');
+      log(db,{workspace_id:clean.source.workspace_id,mode:'video_engine',event_type:'video.review_copy.completed',
+        payload:{review_id:reviewId,source_export_id:sourceExportId,source_content_hash:expectedHash,content_hash:contentHash,review_only:true,release_ready:false}});
+    })();
+    return getStoryVideoReviewCopy(db,reviewId);
+  } catch(error) {
+    // Preserve any unexpected final file for reconciliation instead of deleting/overwriting an asset.
+    db.prepare("UPDATE story_video_review_copies SET status='failed',receipt_json=?,updated_at=? WHERE review_id=? AND status='rendering'")
+      .run(JSON.stringify({schema_version:REVIEW_COPY_VERSION,review_only:true,release_ready:false,error_code:error.code||'REVIEW_COPY_FAILED'}),Date.now(),reviewId);
+    throw error;
+  } finally { if (temp) rmSync(temp,{recursive:true,force:true}); }
 }
 
 export const __testing = {
