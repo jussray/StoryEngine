@@ -22,6 +22,9 @@ import {
   deleteStoryVideoExport,
   getStoryVideoExport,
   getStoryVideoExportFile,
+  getStoryVideoReviewCopy,
+  getStoryVideoReviewCopyFile,
+  renderStoryVideoReviewCopy,
   pruneOldExports,
   renderStoryVideoExport
 } from '../lib/videoExport.js';
@@ -447,6 +450,38 @@ export default function videoEngineRoutes(router, db) {
       req.on('close', () => stream.destroy());
       stream.pipe(res);
     } catch (error) { json(res, 500, { error: error.message }); }
+  });
+
+  router.post('/api/video-engine/exports/:export_id/review-copy', requireRole('creator'), async (req,res) => {
+    try {
+      const clean = getStoryVideoExport(db,req.params.export_id);
+      if (!clean) return json(res,404,{error:'Clean video export not found.'});
+      if (!requireWorkspaceAccess(req,res,clean.workspace_id)) return;
+      const copy = await renderStoryVideoReviewCopy(db,clean.export_id,{expected_source_sha256:req.body?.expected_source_sha256});
+      json(res,copy.reused?200:201,copy);
+    } catch(error) {
+      const code=error.code||'REVIEW_COPY_FAILED';
+      const status=code==='FFMPEG_UNAVAILABLE'?503:code==='REVIEW_COPY_SOURCE_MISSING'?404:
+        code==='REVIEW_COPY_EXACT_SOURCE_REQUIRED'?400:code==='REVIEW_COPY_FAILED'?500:409;
+      json(res,status,{error:code==='REVIEW_COPY_FAILED'?'Review copy could not be created.':error.message,code});
+    }
+  });
+
+  router.get('/api/video-engine/review-copies/:review_id/mp4', async (req,res) => {
+    try {
+      const item=getStoryVideoReviewCopy(db,req.params.review_id);
+      if (!item) return json(res,404,{error:'Review copy not found.'});
+      if (!requireWorkspaceAccess(req,res,item.workspace_id)) return;
+      const file=await getStoryVideoReviewCopyFile(db,item.review_id);
+      if (!file) return json(res,404,{error:'Verified review copy file not found.'});
+      const size=statSync(file.path).size;
+      res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':String(size),
+        'Content-Disposition':`attachment; filename="${file.filename}"`,'Cache-Control':'private, no-store',
+        'X-Content-Hash':file.review.content_hash,'X-Content-Type-Options':'nosniff','X-StoryEngine-Review-Only':'true'});
+      const stream=createReadStream(file.path);
+      stream.on('error',()=>{if(!res.headersSent)json(res,500,{error:'Review copy file could not be read.'});else res.end();});
+      req.on('close',()=>stream.destroy()); stream.pipe(res);
+    } catch { json(res,500,{error:'Review copy file could not be read.'}); }
   });
 
   router.post('/api/video-engine/exports/:export_id/delete', (req, res) => {
