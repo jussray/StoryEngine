@@ -5,8 +5,8 @@
 `GET /api/control-room/product-build/receipt/:directiveHash` is a read-only, no-store endpoint restricted to the exact Founder Control Room scoped service principal. It reconstructs the existing receipt from the unique `control_room.product_build_directive_executed` event, validates the stored directive identity, and returns sanitized event metadata only.
 
 - `200`: one unique event matches the directive hash and fixed StoryEngine actuator identity.
-- `404`: no event is currently observed; this is **unknown**, not proof the POST never executed. Do not blindly retry the mutation.
-- `409`: duplicate or inconsistent event records; preserve ambiguity and require reconciliation.
+- `404`: no event is currently observed; this is **unknown**, not proof the POST never executed. Readback may be retried later, but mutation replay is not allowed.
+- `409`: duplicate or inconsistent event records; preserve ambiguity and require manual reconciliation.
 - `400`: malformed directive hash.
 - `403`: caller is not the exact FCR service principal.
 

@@ -23,7 +23,8 @@ export default function registerProductBuildReceiptRoute(router, db) {
       if (error instanceof ProductBuildReceiptReadbackError) {
         return json(res, 409, {
           error: 'product_build_receipt_ambiguous',
-          blind_retry_allowed: false,
+          mutation_retry_allowed: false,
+          readback_retry_allowed: false,
         });
       }
       console.error(JSON.stringify({
@@ -38,7 +39,8 @@ export default function registerProductBuildReceiptRoute(router, db) {
     if (!readback) {
       return json(res, 404, {
         error: 'product_build_receipt_not_found',
-        blind_retry_allowed: false,
+        mutation_retry_allowed: false,
+        readback_retry_allowed: true,
       });
     }
 

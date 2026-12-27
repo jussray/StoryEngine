@@ -163,7 +163,7 @@ test('read-only receipt readback is exact, scoped to FCR, and never authorizes a
     { headers: { 'x-api-key': 'playwright-admin-key' } },
   );
   expect(missing.status()).toBe(404);
-  expect(await missing.json()).toMatchObject({ error: 'product_build_receipt_not_found', blind_retry_allowed: false });
+  expect(await missing.json()).toMatchObject({ error: 'product_build_receipt_not_found', mutation_retry_allowed: false, readback_retry_allowed: true });
 
   const malformed = await request.get(
     '/api/control-room/product-build/receipt/not-a-hash',

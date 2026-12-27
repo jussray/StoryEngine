@@ -202,7 +202,7 @@ export function createProductBuildReceipt(directive, eventRecord) {
 
 function findExecutedDirectiveEvent(db, directiveHash) {
   const matches = db.prepare(`
-    SELECT id, created_at, payload
+    SELECT id, created_at, payload, mode, rollback
     FROM events
     WHERE workspace_id = ?
       AND event_type = ?
@@ -245,11 +245,14 @@ export function readProductBuildReceipt(db, directiveHash) {
     && FULL_SHA.test(eventIdentity.expectedHeadSha)
     && eventIdentity.productControlRoomId === STORYENGINE_PRODUCT_CONTROL_ROOM_ID
     && eventIdentity.repository === STORYENGINE_REPOSITORY
-    && eventIdentity.changedResource === FIRST_ACTUATOR_SCOPE;
+    && eventIdentity.changedResource === FIRST_ACTUATOR_SCOPE
+    && event.mode === 'control_room'
+    && Number(event.rollback) === 1;
   const eventId = Number(event.id);
   const eventCreatedAt = Number(event.created_at);
 
-  if (!identityValid || !Number.isSafeInteger(eventId) || eventId <= 0 || !Number.isFinite(eventCreatedAt)) {
+  if (!identityValid || !Number.isSafeInteger(eventId) || eventId <= 0
+    || !Number.isSafeInteger(eventCreatedAt) || eventCreatedAt <= 0) {
     throw new ProductBuildReceiptReadbackError();
   }
 
