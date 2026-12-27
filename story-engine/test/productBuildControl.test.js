@@ -20,7 +20,6 @@ import {
 
 const expectedHeadSha = 'b'.repeat(40);
 const CROSS_REPO_FOUNDER_DECISION_HASH = '45a2b662e3d015dcf8482304198b1df804766ed583627992b9d1be2ee76d394d';
-const CROSS_REPO_DIRECTIVE_HASH = '125d224d7aa29b657f0732d0bc209df9d94848708764a5a8e5d74d4e85100247';
 
 function validDirective() {
   const value = {
@@ -203,6 +202,8 @@ test('read-only receipt lookup reconstructs the exact event receipt without anot
     assert.equal(readback.eventId, Number(original.executionReceiptId.replace('storyengine-event-', '')));
     assert.ok(Number.isFinite(readback.eventCreatedAt));
     assert.deepEqual(readback.eventIdentity, {
+      idempotencyKeyHash: productBuildIdempotencyKeyHash(directive.idempotencyKey),
+      founderDecisionHash: directive.founderDecisionHash,
       proposalId: directive.proposal.proposalId,
       capabilityPlanHash: directive.proposal.capabilityPlanHash,
       expectedHeadSha: directive.proposal.expectedHeadSha,
@@ -267,7 +268,9 @@ test('receipt lookup fails closed for duplicate or identity-mismatched event rec
       'control_room',
       'control_room.product_build_directive_executed',
       JSON.stringify({
+        idempotency_key_hash: productBuildIdempotencyKeyHash(directive.idempotencyKey),
         directive_hash: directive.directiveHash,
+        founder_decision_hash: directive.founderDecisionHash,
         proposal_id: directive.proposal.proposalId,
         capability_plan_hash: directive.proposal.capabilityPlanHash,
         expected_head_sha: directive.proposal.expectedHeadSha,
@@ -290,7 +293,7 @@ test('receipt lookup rejects malformed directive hashes', () => {
     assert.throws(
       () => readProductBuildReceipt(db, 'not-a-hash', 'e'.repeat(64)),
       error => error instanceof ProductBuildDirectiveValidationError
-        && error.errors.includes('directiveHash must be a SHA-256 hash'),
+        && error.errors.includes('idempotencyKeyHash and directiveHash must be SHA-256 hashes'),
     );
   } finally {
     db.close();

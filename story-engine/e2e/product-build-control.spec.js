@@ -103,7 +103,13 @@ test('replaying the exact directive returns the original receipt instead of muta
   });
 
   const firstResponse = await post();
-  const replayResponse = await post();
+  const renewedApproval = { ...directive, founderDecisionHash: 'e'.repeat(64) };
+  renewedApproval.directiveHash = productBuildDirectiveHash(renewedApproval);
+  expect(renewedApproval.directiveHash).toBe(directive.directiveHash);
+  const replayResponse = await request.post('/api/control-room/product-build/execute', {
+    headers: { 'x-api-key': 'playwright-admin-key' },
+    data: renewedApproval,
+  });
   expect(firstResponse.status()).toBe(200);
   expect(replayResponse.status()).toBe(200);
 
@@ -119,6 +125,28 @@ test('replaying the exact directive returns the original receipt instead of muta
     deploy_authorized: false,
     provider_mutation_authorized: false,
     external_proof_still_required: true,
+  });
+});
+
+test('reusing the same idempotency key with changed parameters conflicts without a second event', async ({ request }) => {
+  const directive = buildDirective('idempotency-conflict-001');
+  const first = await request.post('/api/control-room/product-build/execute', {
+    headers: { 'x-api-key': 'playwright-admin-key' },
+    data: directive,
+  });
+  expect(first.status()).toBe(200);
+
+  const changed = { ...directive, objective: directive.objective + ' changed' };
+  changed.directiveHash = productBuildDirectiveHash(changed);
+  const conflict = await request.post('/api/control-room/product-build/execute', {
+    headers: { 'x-api-key': 'playwright-admin-key' },
+    data: changed,
+  });
+  expect(conflict.status()).toBe(409);
+  expect(await conflict.json()).toMatchObject({
+    error: 'product_build_idempotency_conflict',
+    mutation_retry_allowed: false,
+    readback_retry_allowed: false,
   });
 });
 
@@ -146,6 +174,8 @@ test('read-only receipt readback is exact, scoped to FCR, and never authorizes a
     product_goal_outcome_verified: false,
     directive_hash: directive.directiveHash,
     event_identity: {
+      idempotencyKeyHash: productBuildIdempotencyKeyHash(directive.idempotencyKey),
+      founderDecisionHash: directive.founderDecisionHash,
       proposalId: directive.proposal.proposalId,
       capabilityPlanHash: directive.proposal.capabilityPlanHash,
       expectedHeadSha: directive.proposal.expectedHeadSha,
@@ -156,7 +186,7 @@ test('read-only receipt readback is exact, scoped to FCR, and never authorizes a
   });
 
   const denied = await request.get(
-    `/api/control-room/product-build/receipt/${directive.directiveHash}`,
+    `/api/control-room/product-build/receipt/${productBuildIdempotencyKeyHash(directive.idempotencyKey)}/${directive.directiveHash}`,
     { headers: { 'x-api-key': 'playwright-scoped-key' } },
   );
   expect(denied.status()).toBe(403);

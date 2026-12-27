@@ -6,7 +6,8 @@
 
 - `200`: one unique event matches the directive hash and fixed StoryEngine actuator identity.
 - `404`: no event is currently observed; this is **unknown**, not proof the POST never executed. Readback may be retried later, but mutation replay is not allowed.
-- `409`: duplicate or inconsistent event records; preserve ambiguity and require manual reconciliation.
+- `409 product_build_idempotency_conflict`: the same idempotency key was presented with different directive parameters; do not mutate again.
+- `409 product_build_receipt_ambiguous`: duplicate or inconsistent event records; preserve ambiguity and require manual reconciliation.
 - `400`: malformed directive hash.
 - `403`: caller is not the exact FCR service principal.
 
