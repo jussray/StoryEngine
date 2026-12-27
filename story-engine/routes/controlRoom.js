@@ -19,6 +19,7 @@ import {
   executeProductBuildDirective,
   isFounderControlRoomProductController,
 } from '../lib/productBuildControl.js';
+import registerProductBuildReceiptRoute from './productBuildReceipt.js';
 import {
   OPERATOR_PROFILE_OPTIONS,
   getOperatorSummary,
@@ -397,6 +398,8 @@ export default function controlRoomRoutes(router, db) {
       });
     }
   });
+
+  registerProductBuildReceiptRoute(router, db);
 
   // Control Room is a cross-tenant founder/operator surface by design (it
   // aggregates run summaries and health across every workspace), so its

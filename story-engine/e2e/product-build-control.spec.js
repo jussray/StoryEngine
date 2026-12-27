@@ -119,6 +119,59 @@ test('replaying the exact directive returns the original receipt instead of muta
   });
 });
 
+test('read-only receipt readback is exact, scoped to FCR, and never authorizes a wider outcome', async ({ request }) => {
+  const directive = buildDirective('readback-001');
+  const post = await request.post('/api/control-room/product-build/execute', {
+    headers: { 'x-api-key': 'playwright-admin-key' },
+    data: directive,
+  });
+  expect(post.status()).toBe(200);
+  const posted = await post.json();
+
+  const readbackResponse = await request.get(
+    `/api/control-room/product-build/receipt/${directive.directiveHash}`,
+    { headers: { 'x-api-key': 'playwright-admin-key' } },
+  );
+  expect(readbackResponse.status()).toBe(200);
+  expect(readbackResponse.headers()['cache-control']).toBe('private, no-store');
+  const readback = await readbackResponse.json();
+  expect(readback.receipt).toEqual(posted.receipt);
+  expect(readback.readback).toMatchObject({
+    source: 'storyengine-event-log',
+    read_only: true,
+    event_log_outcome_verified: true,
+    product_goal_outcome_verified: false,
+    directive_hash: directive.directiveHash,
+    event_identity: {
+      proposalId: directive.proposal.proposalId,
+      capabilityPlanHash: directive.proposal.capabilityPlanHash,
+      expectedHeadSha: directive.proposal.expectedHeadSha,
+      productControlRoomId: 'storyengine-control-room',
+      repository: 'jussray/StoryEngine',
+      changedResource: 'control-room:event-log',
+    },
+  });
+
+  const denied = await request.get(
+    `/api/control-room/product-build/receipt/${directive.directiveHash}`,
+    { headers: { 'x-api-key': 'playwright-scoped-key' } },
+  );
+  expect(denied.status()).toBe(403);
+
+  const missing = await request.get(
+    `/api/control-room/product-build/receipt/${'f'.repeat(64)}`,
+    { headers: { 'x-api-key': 'playwright-admin-key' } },
+  );
+  expect(missing.status()).toBe(404);
+  expect(await missing.json()).toMatchObject({ error: 'product_build_receipt_not_found', blind_retry_allowed: false });
+
+  const malformed = await request.get(
+    '/api/control-room/product-build/receipt/not-a-hash',
+    { headers: { 'x-api-key': 'playwright-admin-key' } },
+  );
+  expect(malformed.status()).toBe(400);
+});
+
 test('exact-head drift fails closed even for the dedicated FCR service principal', async ({ request }) => {
   const directive = buildDirective();
   const stale = {

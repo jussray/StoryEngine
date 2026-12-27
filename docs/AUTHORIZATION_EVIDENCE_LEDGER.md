@@ -1,5 +1,19 @@
 # StoryEngine Authorization Evidence Ledger
 
+## 2026-12-27 Product-build receipt readback
+
+`GET /api/control-room/product-build/receipt/:directiveHash` is a read-only, no-store endpoint restricted to the exact Founder Control Room scoped service principal. It reconstructs the existing receipt from the unique `control_room.product_build_directive_executed` event, validates the stored directive identity, and returns sanitized event metadata only.
+
+- `200`: one unique event matches the directive hash and fixed StoryEngine actuator identity.
+- `404`: no event is currently observed; this is **unknown**, not proof the POST never executed. Do not blindly retry the mutation.
+- `409`: duplicate or inconsistent event records; preserve ambiguity and require reconciliation.
+- `400`: malformed directive hash.
+- `403`: caller is not the exact FCR service principal.
+
+The readback proves only that the bounded `control-room:event-log` actuator event exists. It does **not** prove a broader product goal, merge, deployment, or external provider mutation. FCR must bind the returned proposal, capability-plan hash, and expected head to its own stored directive before recording the event-log outcome as verified. The endpoint itself never writes or authorizes execution.
+
+---
+
 ## 2026-10-14 exact-head authorization reconciliation
 
 **Authority:** The 2026-10-10 inventory below is a historical snapshot, NOT the current count or merge gate. Its 142/44 and 37-gap figures have not been recomputed against the current branch; do not treat those numbers as current, and do not silently convert a `GAP` into `VERIFIED` based solely on a static name-match.

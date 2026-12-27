@@ -24,6 +24,13 @@ export class ProductBuildDirectiveValidationError extends Error {
   }
 }
 
+export class ProductBuildReceiptReadbackError extends Error {
+  constructor() {
+    super('Product build receipt readback is ambiguous or inconsistent.');
+    this.name = 'ProductBuildReceiptReadbackError';
+  }
+}
+
 function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
@@ -194,15 +201,64 @@ export function createProductBuildReceipt(directive, eventRecord) {
 }
 
 function findExecutedDirectiveEvent(db, directiveHash) {
-  return db.prepare(`
-    SELECT id, created_at
+  const matches = db.prepare(`
+    SELECT id, created_at, payload
     FROM events
     WHERE workspace_id = ?
       AND event_type = ?
       AND json_extract(payload, '$.directive_hash') = ?
     ORDER BY id ASC
-    LIMIT 1
-  `).get('control-room', PRODUCT_BUILD_EVENT, directiveHash) || null;
+    LIMIT 2
+  `).all('control-room', PRODUCT_BUILD_EVENT, directiveHash);
+
+  if (matches.length > 1) throw new ProductBuildReceiptReadbackError();
+  return matches[0] || null;
+}
+
+export function readProductBuildReceipt(db, directiveHash) {
+  const normalizedHash = text(directiveHash).toLowerCase();
+  if (!SHA256.test(normalizedHash)) {
+    throw new ProductBuildDirectiveValidationError(['directiveHash must be a SHA-256 hash']);
+  }
+
+  const event = findExecutedDirectiveEvent(db, normalizedHash);
+  if (!event) return null;
+
+  let payload;
+  try {
+    payload = JSON.parse(event.payload || '{}');
+  } catch {
+    throw new ProductBuildReceiptReadbackError();
+  }
+
+  const eventIdentity = {
+    proposalId: text(payload.proposal_id),
+    capabilityPlanHash: text(payload.capability_plan_hash).toLowerCase(),
+    expectedHeadSha: text(payload.expected_head_sha).toLowerCase(),
+    productControlRoomId: text(payload.product_control_room_id),
+    repository: text(payload.repository),
+    changedResource: text(payload.changed_resource),
+  };
+  const identityValid = payload.directive_hash === normalizedHash
+    && eventIdentity.proposalId.length > 0
+    && SHA256.test(eventIdentity.capabilityPlanHash)
+    && FULL_SHA.test(eventIdentity.expectedHeadSha)
+    && eventIdentity.productControlRoomId === STORYENGINE_PRODUCT_CONTROL_ROOM_ID
+    && eventIdentity.repository === STORYENGINE_REPOSITORY
+    && eventIdentity.changedResource === FIRST_ACTUATOR_SCOPE;
+  const eventId = Number(event.id);
+  const eventCreatedAt = Number(event.created_at);
+
+  if (!identityValid || !Number.isSafeInteger(eventId) || eventId <= 0 || !Number.isFinite(eventCreatedAt)) {
+    throw new ProductBuildReceiptReadbackError();
+  }
+
+  return {
+    receipt: createProductBuildReceipt({ directiveHash: normalizedHash }, event),
+    eventId,
+    eventCreatedAt,
+    eventIdentity,
+  };
 }
 
 function withProductBuildMutationLock(db, work) {

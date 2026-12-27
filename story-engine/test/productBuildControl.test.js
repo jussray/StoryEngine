@@ -6,8 +6,10 @@ import {
   PRODUCT_BUILD_DIRECTIVE_CONTRACT,
   PRODUCT_BUILD_RECEIPT_CONTRACT,
   ProductBuildDirectiveValidationError,
+  ProductBuildReceiptReadbackError,
   createProductBuildReceipt,
   executeProductBuildDirective,
+  readProductBuildReceipt,
   isFounderControlRoomProductController,
   productBuildDirectiveHash,
   productBuildReceiptHash,
@@ -145,6 +147,112 @@ test('replaying the same directive returns the original receipt without a second
       WHERE event_type = 'control_room.product_build_directive_executed'
     `).get();
     assert.equal(Number(row.count), 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('read-only receipt lookup reconstructs the exact event receipt without another mutation', () => {
+  const db = createEventDb();
+  try {
+    const directive = validDirective();
+    const original = executeProductBuildDirective(db, directive, { expectedHeadSha });
+    const before = Number(db.prepare('SELECT COUNT(*) AS count FROM events').get().count);
+
+    const readback = readProductBuildReceipt(db, directive.directiveHash);
+
+    const after = Number(db.prepare('SELECT COUNT(*) AS count FROM events').get().count);
+    assert.deepEqual(readback.receipt, original);
+    assert.equal(readback.eventId, Number(original.executionReceiptId.replace('storyengine-event-', '')));
+    assert.ok(Number.isFinite(readback.eventCreatedAt));
+    assert.deepEqual(readback.eventIdentity, {
+      proposalId: directive.proposal.proposalId,
+      capabilityPlanHash: directive.proposal.capabilityPlanHash,
+      expectedHeadSha: directive.proposal.expectedHeadSha,
+      productControlRoomId: 'storyengine-control-room',
+      repository: 'jussray/StoryEngine',
+      changedResource: 'control-room:event-log',
+    });
+    assert.equal(after, before);
+  } finally {
+    db.close();
+  }
+});
+
+test('receipt lookup returns null when the provider event has not been observed', () => {
+  const db = createEventDb();
+  try {
+    assert.equal(readProductBuildReceipt(db, 'f'.repeat(64)), null);
+  } finally {
+    db.close();
+  }
+});
+
+test('receipt lookup fails closed for duplicate or identity-mismatched event records', () => {
+  const db = createEventDb();
+  try {
+    const directive = validDirective();
+    executeProductBuildDirective(db, directive, { expectedHeadSha });
+    db.prepare(`
+      INSERT INTO events (workspace_id, mode, event_type, payload, rollback, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      'control-room',
+      'control_room',
+      'control_room.product_build_directive_executed',
+      JSON.stringify({
+        directive_hash: directive.directiveHash,
+        proposal_id: directive.proposal.proposalId,
+        capability_plan_hash: directive.proposal.capabilityPlanHash,
+        expected_head_sha: directive.proposal.expectedHeadSha,
+        product_control_room_id: 'storyengine-control-room',
+        repository: 'jussray/StoryEngine',
+        changed_resource: 'control-room:event-log',
+      }),
+      1,
+      Date.now(),
+    );
+    assert.throws(() => readProductBuildReceipt(db, directive.directiveHash), ProductBuildReceiptReadbackError);
+  } finally {
+    db.close();
+  }
+
+  const mismatchedDb = createEventDb();
+  try {
+    const directive = validDirective();
+    mismatchedDb.prepare(`
+      INSERT INTO events (workspace_id, mode, event_type, payload, rollback, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      'control-room',
+      'control_room',
+      'control_room.product_build_directive_executed',
+      JSON.stringify({
+        directive_hash: directive.directiveHash,
+        proposal_id: directive.proposal.proposalId,
+        capability_plan_hash: directive.proposal.capabilityPlanHash,
+        expected_head_sha: directive.proposal.expectedHeadSha,
+        product_control_room_id: 'storyengine-control-room',
+        repository: 'jussray/Sekret-Bip',
+        changed_resource: 'control-room:event-log',
+      }),
+      1,
+      Date.now(),
+    );
+    assert.throws(() => readProductBuildReceipt(mismatchedDb, directive.directiveHash), ProductBuildReceiptReadbackError);
+  } finally {
+    mismatchedDb.close();
+  }
+});
+
+test('receipt lookup rejects malformed directive hashes', () => {
+  const db = createEventDb();
+  try {
+    assert.throws(
+      () => readProductBuildReceipt(db, 'not-a-hash'),
+      error => error instanceof ProductBuildDirectiveValidationError
+        && error.errors.includes('directiveHash must be a SHA-256 hash'),
+    );
   } finally {
     db.close();
   }
