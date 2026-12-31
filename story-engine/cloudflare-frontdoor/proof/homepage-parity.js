@@ -36,7 +36,11 @@ export function normalizeKnownHomepageEdgeMarkup(html) {
     const pinnedWebMcp = uniqueBridge && afterMetadata.startsWith(WEB_MCP_BRIDGE);
     const suffix = pinnedWebMcp ? afterMetadata.slice(WEB_MCP_BRIDGE.length) : afterMetadata;
     if (isBrandLink(suffix)) {
-      html = head.slice(0, tagged[0].index) + suffix + html.slice(headEnd);
+      // The provider can emit the same pinned additions in either order.
+      const bridgeBeforeMetadata = uniqueBridge &&
+        bridgeIndex + WEB_MCP_BRIDGE.length === tagged[0].index;
+      const start = bridgeBeforeMetadata ? bridgeIndex : tagged[0].index;
+      html = head.slice(0, start) + suffix + html.slice(headEnd);
     }
   } else if (tagged.length <= 1 && uniqueBridge) {
     // A single changed or absent metadata block is tolerated; repeated blocks are not.
