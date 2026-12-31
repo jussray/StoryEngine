@@ -36,6 +36,7 @@ jobs:
           cache-dependency-path: story-engine/package-lock.json
       - run: npm ci
       - run: node --test test/productionFrontdoorTarget.test.js
+      - run: npx playwright install --with-deps chromium
       - name: Resolve current deployed runtime or proven runtime-equivalent ancestor
         shell: bash
         run: |
@@ -51,7 +52,6 @@ jobs:
           done
           echo 'No exact or proven runtime-equivalent Railway release observed.' >&2
           exit 1
-      - run: npx playwright install --with-deps chromium
       - name: Prove deployed public domain against Railway
         run: npx playwright test --config=playwright.production.config.js
       - name: Retain production browser evidence
