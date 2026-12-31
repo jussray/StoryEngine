@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeKnownHomepageEdgeMarkup as normalize } from '../cloudflare-frontdoor/proof/homepage-parity.js';
+const bridge = '<script type="module" async fetchpriority="low" src="https://storyengine.jussco.company/.webmcp/bridge.js" data-packs="c2pa,mcp-server-client"></script>';
+const metadata = '<meta name="agent:instructions" content="Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown."><meta name="agent:endpoint" content="https://storyengine.jussco.company/.well-known/search?q={query}"><meta name="agent:method" content="GET"><meta name="agent:documentation" content="https://developers.cloudflare.com/ai-search/how-to/search-for-agents/">';
+const brand = '<link rel="stylesheet" href="/brand.css" />';
+const page = prefix => `<html><head>${prefix}${brand}</head><body>Welcome</body></html>`;
+test('recognizes exactly pinned bridge before metadata (observed Dec 30)', () => assert.equal(normalize(page(bridge + metadata)), page('')));
+test('preserves metadata-first parity behavior', () => assert.equal(normalize(page(metadata + bridge)), page('')));
+test('changed bridge remains a parity difference', () => assert.notEqual(normalize(page(bridge.replace('c2pa,mcp-server-client','c2pa,unknown') + metadata)), page('')));
+test('changed metadata remains a parity difference', () => assert.notEqual(normalize(page(bridge + metadata.replace('method" content="GET','method" content="POST'))), page('')));
+test('duplicate bridge remains a parity difference', () => assert.notEqual(normalize(page(bridge + bridge + metadata)), page('')));
+test('interposed script remains a parity difference', () => assert.notEqual(normalize(page(bridge + '<script src="/unknown.js"></script>' + metadata)), page('')));
