@@ -49,6 +49,9 @@ The shared Juss OS command surface is available here as reasoning and planning m
 ```text
 /goalfix
 /ultrathink
+/superthink
+/superspeed
+/makeover
 /truthmode
 /confess
 /redteam
@@ -67,6 +70,11 @@ Repository-local authorship, provenance, tenant isolation, privacy, promotion, a
 - `/lindymode`: prefer durable, reversible, low-dependency event, provenance, compatibility, and release primitives over novelty or duplicate sources of truth.
 - `/ooda`: Observe current evidence, Orient to StoryEngine constraints, Decide one bounded slice, Act only within existing authority, Verify the real path, and define the next loop.
 - `/visualize`: translate verified state into an editable storyboard, provenance map, data-flow, or architecture plan without mutating provider, publication, promotion, or deployment state. A generated visual is not proof of authorship, provenance, tenant safety, runtime behavior, or release state.
+- `/superthink`: use Intent & Rights → Provenance Architecture → Isolation Redteam → Promotion Decision.
+- `/superspeed`: use Quickscan → Artifact Sprint → Parallel Inspection → Proof, preserving tenant boundaries and lineage.
+- `/makeover`: improve the author workspace using current story assets, routes, and visual grammar, with Playwright proof and rights-aware review.
+
+Load `systems/skills/local-superthink/SKILL.md`, `systems/skills/local-superspeed/SKILL.md`, and `systems/skills/local-makeover/SKILL.md` for the complete project-specific contracts.
 
 These commands never create tool access, provider capability, founder approval, publication authority, deployment authority, migration authority, or execution rights that the repository, session, and explicit gates do not already provide.
 
