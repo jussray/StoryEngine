@@ -151,3 +151,13 @@ never parked as a report. Never merge over a blocked mandatory gate or a
 red exact head. A credential- or founder-gated red gets a full diagnosis
 plus the one unblocking action named — never silence, never a faked fix.
 Full charter: `.github/agents/reds-implant.agent.md`.
+
+
+## Repository-native Superthink and Superspeed OS
+
+- `/superthink` is the StoryEngine strategic decision OS. Tiers: Premise → World → Arc → Continuity. Interrogate story intent and audience; map canon, source rights, timeline, characters and continuity; compare narrative structures; red-team originality, attribution and continuity; return a versioned creative decision.
+- `/superspeed` is the StoryEngine verified delivery OS. Tiers: Seed → Draft → Validate → Package. Inspect current story/episode and canon fingerprint; reuse existing command registry and style tools; draft one bounded segment; run continuity/proofread checks; preserve source attribution and rollback.
+- Product purpose: creative narrative, authorship provenance, world and character continuity, and reusable story production.
+- Authority: advisory/planning only. FCR retains consequential authority. Preserve author ownership and source provenance. Do not imitate living creators, reproduce copyrighted text, publish, or alter shared canon without the applicable approval. Commands do not grant publication authority.
+- Kill switches: global, repository, product, provider, privacy/security, and operation-specific stops fail closed. An active stop blocks the affected operation; no prompt, skill, tier, model, agent, or provider may clear or bypass it.
+- Runtime truth: these definitions are repository-local agent contracts, not proof of UI/runtime command activation.
