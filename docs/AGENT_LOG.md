@@ -15,3 +15,12 @@
 - Base: d308931ba22dcfb9c445c681e2e7b43893d162c8. Failed job 163875665597 observed a stale expected runtime SHA and HTTP 502.
 - Move browser installation before runtime resolution; all other workflow lines unchanged. Static ordering assertion failed on baseline and passed on candidate. Full local suite and hosted proof not run. HTTP 502 remains unresolved.
 - Founder feedback: repair rather than report; preserve product views. Rollback: revert this commit through normal reviewed workflow.
+
+
+## 2027-01-02 — StoryEngine Makeover OS and tier correction
+- Change: made the existing Superthink and Superspeed tier descriptions operationally distinct; added the StoryEngine-specific Makeover OS, command registration, rights/continuity prompt pack, and contract test.
+- Why: the creative workspace needs a project-specific modernization path grounded in creator intent, canon, drafting, continuity, and export readiness, not a generic app makeover.
+- Evidence: candidate base `23cad297ecfe17b14da3722a2415f78ac6482033`; branch `feat/storyengine-superthink-superspeed-os-20270102`. New Node contract test is under the repository's existing root `test/` suite. Hosted exact-head CI and Playwright remain unobserved.
+- Rollback: revert this one candidate commit on the same branch; preserve existing history.
+- Founder feedback + reason: preserve creator authorship and source rights; no publication without approval; no agent money movement; human-impacting decisions remain with the relevant human; killswitches fail closed.
+- Approvals needed: exact-head tests, Playwright for any changed UI, independent review, and separate creator/founder approval for shared-canon mutation or publication.

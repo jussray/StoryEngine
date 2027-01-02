@@ -161,3 +161,12 @@ Full charter: `.github/agents/reds-implant.agent.md`.
 - Authority: advisory/planning only. FCR retains consequential authority. Preserve author ownership and source provenance. Do not imitate living creators, reproduce copyrighted text, publish, or alter shared canon without the applicable approval. Commands do not grant publication authority.
 - Kill switches: global, repository, product, provider, privacy/security, and operation-specific stops fail closed. An active stop blocks the affected operation; no prompt, skill, tier, model, agent, or provider may clear or bypass it.
 - Runtime truth: these definitions are repository-local agent contracts, not proof of UI/runtime command activation.
+
+## Repository-native Makeover OS
+
+- `/makeover` is the StoryEngine creative-workspace modernization OS: Creator Intent → Canon → Drafting → Continuity → Export Readiness. Improve the existing authoring journey, world/character references, timeline, episode/book workflows, and continuity tools without flattening each story's voice.
+- Tiers: M0 Reality → M1 Creator Journey → M2 Canon Architecture → M3 Bounded Experience Build → M4 Continuity/Browser Proof → M5 Rights and Release Review.
+- Prompt pack: Audit actual routes and story tools; Design a creator-specific workflow using existing assets; Build one reversible improvement; Verify canon, attribution and continuity; Red-team copyright/originality and stale source; Handoff exact head, proof, rollback, and creator/founder gate.
+- Preserve authorship, provenance, source permissions, third-party terms, and creator-controlled shared canon. Never imitate living creators or reproduce copyrighted passages.
+- FCR retains consequential authority. No agent may move anyone's money. Human-impacting decisions remain with the relevant human. Global, repository, product, provider, privacy/security, and operation-specific killswitches fail closed; no command, prompt, tier, model, or agent may clear or bypass a stop.
+- Registration of this OS does not authorize story publication, external export, shared-canon changes, provider mutation, merge, or deployment.

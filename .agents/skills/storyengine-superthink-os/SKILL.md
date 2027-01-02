@@ -5,10 +5,10 @@
 **Purpose:** creative narrative, authorship provenance, world and character continuity, and reusable story production.
 
 ## Tiers
-1. **Premise:** Interrogate story intent and audience; map canon, source rights, timeline, characters and continuity; compare narrative structures; red-team originality, attribution and continuity; return a versioned creative decision.
-2. **World:** Interrogate story intent and audience; map canon, source rights, timeline, characters and continuity; compare narrative structures; red-team originality, attribution and continuity; return a versioned creative decision.
-3. **Arc:** Interrogate story intent and audience; map canon, source rights, timeline, characters and continuity; compare narrative structures; red-team originality, attribution and continuity; return a versioned creative decision.
-4. **Continuity:** Interrogate story intent and audience; map canon, source rights, timeline, characters and continuity; compare narrative structures; red-team originality, attribution and continuity; return a versioned creative decision.
+1. **Premise:** clarify the creator's intended meaning, audience, genre, boundaries, and source material before proposing story structure.
+2. **World:** map established canon, settings, character facts, timeline, permissions, and unresolved world rules from the current project record.
+3. **Arc:** compare narrative structures and character/episode arcs against the established world, creator intent, and continuity constraints.
+4. **Continuity:** challenge originality, attribution, timeline, voice, and canon consistency; issue a version-bound creative decision with evidence and unresolved questions.
 
 ## Framework
 Observe source truth → map constraints → compare options → red-team premise → select durable path → red-team implementation → record decision, evidence, risk, rollback and next gate.
