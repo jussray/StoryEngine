@@ -4,6 +4,8 @@ const failures = [];
 const agents = readFileSync('AGENTS.md', 'utf8');
 const entrypoint = readFileSync('AGENTS_FOUNDER_INTELLIGENCE.md', 'utf8');
 const constitution = readFileSync('docs/FOUNDER_INTELLIGENCE_CONSTITUTION.md', 'utf8');
+const osSkills = ['superthink','superspeed','makeover'].map((id) => readFileSync(`systems/skills/local-${id}/SKILL.md`, 'utf8'));
+const osMetadata = ['superthink','superspeed','makeover'].map((id) => readFileSync(`systems/skills/local-${id}/skill.yaml`, 'utf8'));
 
 function requireIncludes(label, source, value) {
   if (!source.includes(value)) failures.push(`${label} missing ${JSON.stringify(value)}`);
@@ -22,6 +24,9 @@ const commands = [
   '/lindymode',
   '/ooda',
   '/visualize',
+  '/superthink',
+  '/superspeed',
+  '/makeover',
 ];
 
 for (const command of commands) {
@@ -54,6 +59,15 @@ for (const boundary of [
   'A generated visual is not proof of authorship, provenance, tenant safety, runtime behavior, or release state.',
 ]) {
   requireIncludes('Founder Intelligence entrypoint', entrypoint, boundary);
+}
+
+for (const skill of osSkills) {
+  for (const marker of ['## Tiers', '## Commands', '## Authority and killswitches', 'global-founder-stop', 'privacy-security-stop']) {
+    if (!skill.includes(marker)) failures.push(`Founder OS skill missing ${marker}`);
+  }
+}
+for (const metadata of osMetadata) {
+  if (!metadata.includes('authority: non_authorizing') || !metadata.includes('operation-stop')) failures.push('Founder OS metadata must remain non-authorizing and kill-switch aware');
 }
 
 for (const safetyTerm of ['authorship', 'provenance', 'privacy', 'rollback', 'evidence']) {
