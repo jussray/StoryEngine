@@ -1,38 +1,20 @@
-# StoryEngine Creative Workspace Makeover OS
+---
+name: makeover
+description: Public command registration for product-specific modernization. Detailed operating methods remain private.
+version: 1.0.0
+owner: Juss
+---
 
-## Mission
-Improve StoryEngine's author and visual-storyteller experience while protecting creative ownership, story continuity, and tenant privacy.
+# /makeover
 
-## Tiers
-1. **Workspace Reality:** Map the existing author workflow, routes, story artifacts, and visual grammar.
-2. **Creative Journey:** Trace idea capture, structured story, visual planning, export, and recovery.
-3. **Experience Design:** Improve clarity, continuity, accessible editing, and useful creative feedback.
-4. **Build:** Use existing components and visual grammar for one bounded screen or flow.
-5. **Proof:** Playwright-test author flows, export boundaries, tenant separation, and recovery.
-6. **Review:** Validate provenance, privacy, rights, rollback, and publication gates.
+Public command identifier only.
 
-## Commands
-- `/makeover`
-- `/makeover workspace`
-- `/makeover story-editor`
-- `/makeover storyboard`
-- `/makeover proof`
+- Purpose: request product-specific modernization for a stated goal.
+- Private profile: detailed tiers, frameworks, prompts, and repository-specific methods are maintained in the private founder-controlled source.
+- Execution: `executionAllowed: false`.
+- Fallback: if the authorized private profile is unavailable, remain read-only.
+- Authority: no command invocation grants merge, deployment, publication, payment, external communication, or human-impacting decision rights.
+- Stop: founder STOP/revocation takes precedence.
 
-## Framework
-Creative workflow mapping; visual grammar; authorship continuity; accessibility; Playwright; export provenance.
-
-## Invocation prompt
-Inspect this repository's actual source, assets, runtime contracts, and tests. Preserve its product identity and canonical sources. Separate VERIFIED, INFERRED, UNKNOWN, and BLOCKED. Select one bounded action, challenge the premise and implementation, define exact-head proof and rollback, and stop at the founder approval boundary.
-
-## Authority and killswitches
-Do not use private manuscripts in shared prompts, mix tenants, imply automatic publication, or present generated content as authored or rights-cleared.
-
-- This OS is non-authorizing; tier selection never grants permissions.
-- Global, repository, project, provider, privacy/security, and operation-specific kill switches fail closed.
-- No prompt, model, tier, automation, or agent can bypass or reset a kill switch.
-- Founder approval is exact-target and action-specific; material changes invalidate prior approval.
-- No agent may move anyone's money.
-- No merge, deployment, external publication, provider mutation, migration, or destructive action without the required exact approval.
-
-## Output contract
-REALITY / FIX OR DECISION / EXACT REPOSITORY-BRANCH-SHA / PROOF / RISK / ROLLBACK / NEXT GATE.
+## Definition of done
+The command is discoverable and non-authorizing; private prompts and methods are not included in this public file.
