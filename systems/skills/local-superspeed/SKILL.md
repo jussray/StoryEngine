@@ -1,36 +1,20 @@
-# StoryEngine Superspeed Artifact OS
+---
+name: superspeed
+description: Public command registration for bounded execution planning and proof review. Detailed operating methods remain private.
+version: 1.0.0
+owner: Juss
+---
 
-## Mission
-Accelerate bounded improvements to StoryEngine's creative workflow while preserving provenance, event integrity, and tenant boundaries.
+# /superspeed
 
-## Tiers
-1. **Quickscan:** Inspect exact artifact/event, tenant partition, current branch, and failing test.
-2. **Artifact Sprint:** Patch one causal issue while retaining lineage and compatibility.
-3. **Parallel Inspection:** Run independent read-only schema, provenance, and UI audits.
-4. **Proof:** Run focused tests and Playwright on exact head; distinguish local artifact, export, provider execution, and publication.
+Public command identifier only.
 
-## Commands
-- `/superspeed`
-- `/superspeed quickscan`
-- `/superspeed artifact`
-- `/superspeed provenance`
-- `/superspeed proof`
+- Purpose: request bounded execution planning and proof review for a stated goal.
+- Private profile: detailed tiers, frameworks, prompts, and repository-specific methods are maintained in the private founder-controlled source.
+- Execution: `executionAllowed: false`.
+- Fallback: if the authorized private profile is unavailable, remain read-only.
+- Authority: no command invocation grants merge, deployment, publication, payment, external communication, or human-impacting decision rights.
+- Stop: founder STOP/revocation takes precedence.
 
-## Framework
-Smallest reversible patch; event lineage; deterministic partition tests; compatibility checks; exact-head evidence.
-
-## Invocation prompt
-Inspect this repository's actual source, assets, runtime contracts, and tests. Preserve its product identity and canonical sources. Separate VERIFIED, INFERRED, UNKNOWN, and BLOCKED. Select one bounded action, challenge the premise and implementation, define exact-head proof and rollback, and stop at the founder approval boundary.
-
-## Authority and killswitches
-No cross-tenant reads/writes, live provider mutations, external publication, migration, or deployment. Stop on missing lineage, rights, or revocation proof.
-
-- This OS is non-authorizing; tier selection never grants permissions.
-- Global, repository, project, provider, privacy/security, and operation-specific kill switches fail closed.
-- No prompt, model, tier, automation, or agent can bypass or reset a kill switch.
-- Founder approval is exact-target and action-specific; material changes invalidate prior approval.
-- No agent may move anyone's money.
-- No merge, deployment, external publication, provider mutation, migration, or destructive action without the required exact approval.
-
-## Output contract
-REALITY / FIX OR DECISION / EXACT REPOSITORY-BRANCH-SHA / PROOF / RISK / ROLLBACK / NEXT GATE.
+## Definition of done
+The command is discoverable and non-authorizing; private prompts and methods are not included in this public file.
