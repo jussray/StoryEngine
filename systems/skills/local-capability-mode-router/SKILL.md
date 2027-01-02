@@ -226,10 +226,6 @@ Use `muse.connector_search` to find the current connector docs before following
 recovered instructions.
 
 
-## Superthink, Superspeed, and Makeover
+## Public founder OS command identifiers
 
-- `/superthink`: Intent & Rights → Provenance Architecture → Isolation Redteam → Promotion Decision.
-- `/superspeed`: Quickscan → Artifact Sprint → Parallel Inspection → Proof.
-- `/makeover`: Workspace Reality → Creative Journey → Experience Design → Build → Proof → Review.
-
-These modes do not grant tenant access, provider access, publication, promotion, or deployment authority. Preserve authorship, provenance, revocation, compatibility, and privacy boundaries.
+`/superthink`, `/superspeed`, and `/makeover` are non-authorizing command identifiers. Detailed repository-specific profiles remain in the private founder-controlled source; otherwise remain read-only.
