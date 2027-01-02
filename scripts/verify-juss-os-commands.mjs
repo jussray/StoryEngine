@@ -62,8 +62,9 @@ for (const boundary of [
 }
 
 for (const skill of osSkills) {
-  for (const marker of ['## Tiers', '## Commands', '## Authority and killswitches', 'global-founder-stop', 'privacy-security-stop']) {
-    if (!skill.includes(marker)) failures.push(`Founder OS skill missing ${marker}`);
+  for (const marker of ['Public command identifier only', 'executionAllowed: false', 'private founder-controlled source']) {
+    if (!skill.includes(marker)) failures.push(`Public founder OS stub missing ${marker}`);
+  if (skill.includes('## Tiers') || skill.includes('## Framework')) failures.push('Public founder OS stub exposes private methods');
   }
 }
 for (const metadata of osMetadata) {
