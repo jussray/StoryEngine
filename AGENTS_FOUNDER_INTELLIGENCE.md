@@ -49,9 +49,6 @@ The shared Juss OS command surface is available here as reasoning and planning m
 ```text
 /goalfix
 /ultrathink
-/superthink
-/superspeed
-/makeover
 /truthmode
 /confess
 /redteam
@@ -70,11 +67,6 @@ Repository-local authorship, provenance, tenant isolation, privacy, promotion, a
 - `/lindymode`: prefer durable, reversible, low-dependency event, provenance, compatibility, and release primitives over novelty or duplicate sources of truth.
 - `/ooda`: Observe current evidence, Orient to StoryEngine constraints, Decide one bounded slice, Act only within existing authority, Verify the real path, and define the next loop.
 - `/visualize`: translate verified state into an editable storyboard, provenance map, data-flow, or architecture plan without mutating provider, publication, promotion, or deployment state. A generated visual is not proof of authorship, provenance, tenant safety, runtime behavior, or release state.
-- `/superthink`: use Intent & Rights → Provenance Architecture → Isolation Redteam → Promotion Decision.
-- `/superspeed`: use Quickscan → Artifact Sprint → Parallel Inspection → Proof, preserving tenant boundaries and lineage.
-- `/makeover`: improve the author workspace using current story assets, routes, and visual grammar, with Playwright proof and rights-aware review.
-
-Load `systems/skills/local-superthink/SKILL.md`, `systems/skills/local-superspeed/SKILL.md`, and `systems/skills/local-makeover/SKILL.md` for the complete project-specific contracts.
 
 These commands never create tool access, provider capability, founder approval, publication authority, deployment authority, migration authority, or execution rights that the repository, session, and explicit gates do not already provide.
 
@@ -109,3 +101,12 @@ For StoryEngine/L99, resolve provenance, tenant, workspace, user, policy and mod
 ## Existing-task continuity and portable export
 
 For an explicit owner request to add to tasks or update automations, refine the relevant existing scheduled task in place. Preserve identity, schedule, enabled state, original purpose and unrelated instructions; never create, close, delete, pause or replace tasks to make room. Report missing scheduler access or absence of a suitable task. Export only sanitized applicable workflow instructions to the authorized project's existing carrier, never scheduler IDs, private prompts, unpublished stories, tenant content, personal data or credentials. Use stable non-sensitive fingerprints and existing 5W1H receipts; separate scheduler readback, repository changes, CI and observed runtime adoption. Do not blindly retry uncertain deliveries or close issues without verified acceptance. Preserve StoryEngine authorship, provenance, canon, tenant isolation, publication and provider boundaries; an export is not a deployed runtime or authority expansion.
+
+
+## Public founder OS command identifiers
+
+- `/superthink`: request a strategic review.
+- `/superspeed`: request bounded execution planning and proof review.
+- `/makeover`: request a product-experience review.
+
+These are public command identifiers only. Detailed tiers, frameworks, prompts, and repository-specific methods remain in the private founder-controlled profile source. If that profile is unavailable, remain read-only. Commands grant no tenant, publication, deployment, payment, or human-impacting authority. Founder STOP/revocation takes precedence.
